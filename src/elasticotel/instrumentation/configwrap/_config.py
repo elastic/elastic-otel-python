@@ -1,0 +1,153 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from importlib import import_module
+from inspect import CO_VARARGS, CO_VARKEYWORDS, getattr_static
+from logging import getLogger
+from types import CodeType, FunctionType
+from typing import cast
+
+_LOGGER = getLogger(__name__)
+_CONFIG_ENV = "OTEL_PYTHON_CONFIGWRAP_TARGETS"
+_SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    code: CodeType
+    arguments: tuple[str, ...]
+    capture_return: bool
+
+
+def _as_function(member: object) -> FunctionType | None:
+    if type(member) in (staticmethod, classmethod):
+        member = getattr(member, "__func__", None)
+    return member if isinstance(member, FunctionType) else None
+
+
+def _resolve_functions(reference: str) -> list[tuple[str, FunctionType]]:
+    module, separator, path = reference.partition(":")
+    *owners, member = path.split(".")
+    wildcard = "*" in member
+    if (
+        not separator
+        or not all(part.isidentifier() for part in [*module.split("."), *owners])
+        or not member.replace("*", "_").isidentifier()
+    ):
+        raise ValueError("Expected a module:qualified_name target")
+
+    current: object = import_module(module)
+    for part in owners:
+        current = getattr_static(current, part)
+    if not wildcard:
+        function = _as_function(getattr_static(current, member))
+        if function is not None:
+            return [(reference, function)]
+        raise TypeError("Expected a Python function or method")
+
+    if not owners or not isinstance(current, type):
+        raise TypeError("Method patterns require a class")
+
+    prefix = reference.rsplit(".", 1)[0]
+    seen: set[str] = set()
+    matches: list[tuple[str, FunctionType]] = []
+    # Walk the class dictionaries so lookup respects shadowing without invoking descriptors or __dir__.
+    mro = cast(tuple[type, ...], type.__getattribute__(current, "__mro__"))
+    for base in mro:
+        members = cast(Mapping[str, object], type.__getattribute__(base, "__dict__"))
+        for name, value in members.items():
+            if name in seen or not fnmatchcase(name, member):
+                continue
+            seen.add(name)
+            function = _as_function(value)
+            if function is not None:
+                matches.append((f"{prefix}.{name}", function))
+    if not matches:
+        raise ValueError("No Python methods match the target")
+    return matches
+
+
+def _string_list(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise TypeError("Expected a list of strings")
+    strings: list[str] = []
+    for item in cast(Sequence[object], value):
+        if not isinstance(item, str):
+            raise TypeError("Expected a list of strings")
+        strings.append(item)
+    return tuple(strings)
+
+
+def _parameter_names(code: CodeType) -> tuple[str, ...]:
+    count = code.co_argcount + code.co_kwonlyargcount
+    count += bool(code.co_flags & CO_VARARGS)
+    count += bool(code.co_flags & CO_VARKEYWORDS)
+    return code.co_varnames[:count]
+
+
+def _parse_targets(reference: str, settings: object) -> list[Target]:
+    if not isinstance(settings, Mapping):
+        raise TypeError("Expected a mapping for a target")
+    options = cast(Mapping[object, object], settings)
+    if options.keys() - {"events", "capture_args"}:
+        raise ValueError("Expected events and capture_args settings")
+
+    events = _string_list(options.get("events", ("PY_START",)))
+    if not events or set(events) - _SUPPORTED_EVENTS:
+        raise ValueError("Expected PY_START or PY_RETURN events")
+
+    arguments = _string_list(options.get("capture_args", ()))
+    if arguments and "PY_START" not in events:
+        raise ValueError("Capturing arguments requires PY_START")
+    capture_all = arguments == ("*",)
+    if "*" in arguments and not capture_all:
+        raise ValueError("Use '*' on its own to capture all arguments")
+
+    targets: list[Target] = []
+    for name, function in _resolve_functions(reference):
+        code = function.__code__
+        parameters = _parameter_names(code)
+        selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
+        if name == reference and not capture_all and selected != arguments:
+            raise ValueError("Unknown argument name")
+        targets.append(Target(name, code, selected, "PY_RETURN" in events))
+    return targets
+
+
+def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
+    if configured is None:
+        raw = os.getenv(_CONFIG_ENV)
+        if not raw:
+            return {}
+        try:
+            configured = json.loads(raw)
+        except ValueError:
+            _LOGGER.warning("Invalid JSON in %s", _CONFIG_ENV)
+            return {}
+
+    if not isinstance(configured, Mapping):
+        _LOGGER.warning("ConfigWrap targets must be a mapping")
+        return {}
+
+    targets: dict[int, Target] = {}
+    for reference, settings in configured.items():
+        try:
+            matches = _parse_targets(reference, settings)
+        except (Exception, SystemExit):  # noqa: BLE001 - target imports run application code
+            _LOGGER.warning("Could not configure ConfigWrap target %r", reference)
+            continue
+        for target in matches:
+            code_id = id(target.code)
+            if code_id in targets:
+                _LOGGER.warning("Ignoring duplicate ConfigWrap target %s", target.name)
+                continue
+            targets[code_id] = target
+    return targets

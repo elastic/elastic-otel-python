@@ -1,0 +1,326 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
+from unittest.mock import patch
+
+from opentelemetry import trace
+from opentelemetry.instrumentation.utils import suppress_instrumentation
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
+
+from elasticotel.instrumentation.configwrap import ConfigWrapInstrumentor
+from elasticotel.sdk.sampler import DefaultSampler
+
+
+class Service:
+    def echo(self, value: str) -> str:
+        return value
+
+    @staticmethod
+    def calculate(value: int, *, factor: float = 2.5, secret: str = "") -> float:
+        return value * factor
+
+    @classmethod
+    def enabled(cls, flag: bool) -> bool:
+        return flag
+
+
+class RaisingDescriptor:
+    def __get__(self, instance: object, owner: type | None = None) -> object:
+        raise AssertionError("Method discovery must not invoke descriptors")
+
+
+class BaseService:
+    @staticmethod
+    def foo_inherited(flag: bool) -> bool:
+        return flag
+
+
+class WildcardService(BaseService):
+    foo_descriptor = RaisingDescriptor()
+
+    def foo(self, value: int, /, *, label: str = "ready") -> int:
+        return value
+
+    @classmethod
+    def foo2(cls, count: int) -> int:
+        return count
+
+    def unrelated(self) -> None:
+        pass
+
+
+def identity(value: object) -> object:
+    return value
+
+
+def fail(error: Exception) -> None:
+    raise error
+
+
+async def wait_for_release(value: str, release: asyncio.Event) -> str:
+    await release.wait()
+    return value
+
+
+def make_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
+    provider = TracerProvider(sampler=DefaultSampler("1.0"))
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return provider, exporter
+
+
+class TestConfigWrapInstrumentor(TestCase):
+    def test_instrumentation_lifecycle(self) -> None:
+        instrumentor = ConfigWrapInstrumentor()
+        instrumentor.instrument()
+        try:
+            self.assertTrue(instrumentor.is_instrumented_by_opentelemetry)
+        finally:
+            instrumentor.uninstrument()
+        self.assertFalse(instrumentor.is_instrumented_by_opentelemetry)
+
+
+@skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
+class TestConfigWrapSpans(TestCase):
+    def setUp(self) -> None:
+        self.provider, self.exporter = make_provider()
+        self.instrumentor = ConfigWrapInstrumentor()
+        self.addCleanup(self.provider.shutdown)
+
+    def instrument(self, targets: dict[str, object] | None = None) -> None:
+        self.instrumentor.instrument(targets=targets, tracer_provider=self.provider)
+        self.addCleanup(self.instrumentor.uninstrument)
+
+    def test_entry_and_return_update_one_internal_span(self) -> None:
+        reference = f"{__name__}:Service.calculate"
+        self.instrument(
+            {
+                reference: {
+                    "events": ["PY_START", "PY_RETURN"],
+                    "capture_args": ["value", "factor"],
+                }
+            }
+        )
+        tracer = self.provider.get_tracer(__name__)
+        with tracer.start_as_current_span("parent") as parent:
+            self.assertEqual(Service.calculate(4, secret="hidden"), 10.0)
+
+        child, _ = self.exporter.get_finished_spans()
+        self.assertEqual(child.name, reference)
+        self.assertIs(child.kind, trace.SpanKind.INTERNAL)
+        self.assertEqual(child.parent, parent.get_span_context())
+        expected = {
+            "configwrap.argument.value": 4,
+            "configwrap.argument.factor": 2.5,
+            "configwrap.return_value": 10.0,
+        }
+        self.assertEqual(child.attributes, expected)
+        self.assertEqual(
+            {key: type(value) for key, value in (child.attributes or {}).items()},
+            {key: type(value) for key, value in expected.items()},
+        )
+
+    def test_env_configuration_skips_invalid_target_and_honors_suppression(
+        self,
+    ) -> None:
+        missing = "configwrap_missing_module:missing"
+        reference = f"{__name__}:Service.enabled"
+        config = {
+            missing: {},
+            reference: {"events": ["PY_START"], "capture_args": ["flag"]},
+        }
+        with (
+            patch.dict("os.environ", OTEL_PYTHON_CONFIGWRAP_TARGETS=json.dumps(config)),
+            self.assertLogs("elasticotel.instrumentation.configwrap", "WARNING"),
+        ):
+            self.instrument()
+        with suppress_instrumentation():
+            self.assertFalse(Service.enabled(False))
+        self.assertTrue(Service.enabled(True))
+
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {"configwrap.argument.flag": True})
+        self.assertIs((span.attributes or {})["configwrap.argument.flag"], True)
+
+    def test_return_only_and_unsupported_values(self) -> None:
+        self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
+        value: list[object] = []
+        value.append(value)
+        self.assertIs(identity(value), value)
+        self.assertEqual(identity(1 << 63), 1 << 63)
+        self.assertEqual(identity("result"), "result")
+        first, second, third = self.exporter.get_finished_spans()
+        self.assertEqual(first.attributes, {})
+        self.assertEqual(second.attributes, {"configwrap.return_value": 1 << 63})
+        self.assertEqual(third.attributes, {"configwrap.return_value": "result"})
+
+    def test_sequence_is_exported_on_entry_and_return(self) -> None:
+        self.instrument(
+            {
+                f"{__name__}:identity": {
+                    "events": ["PY_START", "PY_RETURN"],
+                    "capture_args": ["value"],
+                }
+            }
+        )
+        value = [1, 2]
+        self.assertIs(identity(value), value)
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(
+            span.attributes,
+            {
+                "configwrap.argument.value": (1, 2),
+                "configwrap.return_value": (1, 2),
+            },
+        )
+
+    def test_nested_any_value_is_passed_to_the_sdk(self) -> None:
+        reference = f"{__name__}:identity"
+        with patch.object(self.provider, "get_tracer") as get_tracer:
+            self.instrument(
+                {
+                    reference: {
+                        "events": ["PY_START", "PY_RETURN"],
+                        "capture_args": ["value"],
+                    }
+                }
+            )
+            value = [1, {"nested": (b"bytes", None, True)}]
+            self.assertIs(identity(value), value)
+
+        tracer = get_tracer.return_value
+        tracer.start_span.assert_called_once_with(
+            reference,
+            kind=trace.SpanKind.INTERNAL,
+            attributes={"configwrap.argument.value": value},
+        )
+        span = tracer.start_span.return_value
+        span.set_attribute.assert_called_once_with("configwrap.return_value", value)
+        span.end.assert_called_once_with()
+
+    def test_instance_method_and_default_events(self) -> None:
+        self.instrument({f"{__name__}:Service.echo": {"capture_args": ["value"]}})
+        self.assertEqual(Service().echo("hello"), "hello")
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {"configwrap.argument.value": "hello"})
+
+    def test_method_pattern_discovers_each_signature(self) -> None:
+        reference = f"{__name__}:WildcardService"
+        self.instrument({f"{reference}.foo*": {"capture_args": ["*"]}})
+        service = WildcardService()
+        self.assertEqual(service.foo(3), 3)
+        self.assertEqual(service.foo2(5), 5)
+        self.assertIs(service.foo_inherited(True), True)
+        service.unrelated()
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(
+            {span.name: span.attributes for span in spans},
+            {
+                f"{reference}.foo": {
+                    "configwrap.argument.value": 3,
+                    "configwrap.argument.label": "ready",
+                },
+                f"{reference}.foo2": {"configwrap.argument.count": 5},
+                f"{reference}.foo_inherited": {"configwrap.argument.flag": True},
+            },
+        )
+        self.assertEqual(len(spans), 3)
+
+    def test_method_pattern_captures_named_arguments_where_present(self) -> None:
+        reference = f"{__name__}:WildcardService"
+        self.instrument({f"{reference}.foo*": {"capture_args": ["count"]}})
+        service = WildcardService()
+        service.foo(3)
+        service.foo2(5)
+
+        first, second = self.exporter.get_finished_spans()
+        self.assertEqual(first.attributes, {})
+        self.assertEqual(second.attributes, {"configwrap.argument.count": 5})
+
+    def test_method_pattern_without_matches_is_logged(self) -> None:
+        reference = f"{__name__}:WildcardService.missing*"
+        with self.assertLogs("elasticotel.instrumentation.configwrap", "WARNING") as logs:
+            self.instrument({reference: {}})
+        self.assertIn(reference, logs.output[0])
+
+    def test_escaping_exception_ends_span_and_preserves_exception(self) -> None:
+        self.instrument({f"{__name__}:fail": {"events": ["PY_START", "PY_RETURN"]}})
+        error = ValueError("failure")
+        with self.assertRaises(ValueError) as caught:
+            fail(error)
+        self.assertIs(caught.exception, error)
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {})
+        self.assertIsNotNone(span.end_time)
+
+
+@skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
+class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
+    async def test_concurrent_calls_keep_their_own_parent_and_return(self) -> None:
+        provider, exporter = make_provider()
+        self.addCleanup(provider.shutdown)
+        instrumentor = ConfigWrapInstrumentor()
+        instrumentor.instrument(
+            tracer_provider=provider,
+            targets={
+                f"{__name__}:wait_for_release": {
+                    "events": ["PY_START", "PY_RETURN"],
+                    "capture_args": ["value"],
+                }
+            },
+        )
+        self.addCleanup(instrumentor.uninstrument)
+        tracer = provider.get_tracer(__name__)
+        release = asyncio.Event()
+        parents: dict[str, trace.SpanContext] = {}
+
+        async def run(value: str) -> str:
+            with tracer.start_as_current_span(value) as parent:
+                parents[value] = parent.get_span_context()
+                return await wait_for_release(value, release)
+
+        tasks = [asyncio.create_task(run(value)) for value in ("first", "second")]
+        await asyncio.sleep(0)
+        self.assertEqual(exporter.get_finished_spans(), ())
+        release.set()
+        self.assertEqual(await asyncio.gather(*tasks), ["first", "second"])
+
+        children = [span for span in exporter.get_finished_spans() if span.name.endswith(":wait_for_release")]
+        self.assertEqual(len(children), 2)
+        for span in children:
+            attributes = span.attributes or {}
+            value = attributes["configwrap.argument.value"]
+            self.assertIsInstance(value, str)
+            self.assertEqual(attributes["configwrap.return_value"], value)
+            self.assertEqual(span.parent, parents[str(value)])
+
+    async def test_cancellation_ends_span(self) -> None:
+        provider, exporter = make_provider()
+        self.addCleanup(provider.shutdown)
+        instrumentor = ConfigWrapInstrumentor()
+        instrumentor.instrument(
+            tracer_provider=provider,
+            targets={f"{__name__}:wait_for_release": {"events": ["PY_RETURN"]}},
+        )
+        self.addCleanup(instrumentor.uninstrument)
+
+        task = asyncio.create_task(wait_for_release("cancelled", asyncio.Event()))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        (span,) = exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {})
+        self.assertIsNotNone(span.end_time)
