@@ -7,9 +7,10 @@ import asyncio
 import json
 import sys
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from opentelemetry import trace
+from opentelemetry._opamp.proto import opamp_pb2
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -17,6 +18,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
+from elasticotel.distro.config import Config, EDOTOpAMPCallbacks
 from elasticotel.instrumentation.configwrap import ConfigWrapInstrumentor
 from elasticotel.sdk.sampler import DefaultSampler
 
@@ -264,9 +266,146 @@ class TestConfigWrapSpans(TestCase):
         self.assertEqual(span.attributes, {})
         self.assertIsNotNone(span.end_time)
 
+    def test_opamp_override_reports_effective_config_and_restores_local_targets(self) -> None:
+        reference = f"{__name__}:Service.calculate"
+        local = {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value", "factor"]}
+        self.instrument({reference: local})
+        config = Config()
+        agent = Mock()
+        client = Mock()
+        callbacks = EDOTOpAMPCallbacks()
+
+        def send(settings: dict[str, object], config_hash: bytes) -> None:
+            config_map = opamp_pb2.AgentConfigMap()
+            config_map.config_map["elastic"].body = json.dumps(settings).encode()
+            config_map.config_map["elastic"].content_type = "application/json"
+            remote = opamp_pb2.AgentRemoteConfig(config=config_map, config_hash=config_hash)
+            callbacks.on_message(agent, client, opamp_pb2.ServerToAgent(remote_config=remote))
+
+        narrowed = {"events": ["PY_START"], "capture_args": ["value"]}
+        effective = {reference: narrowed}
+        with patch("elasticotel.distro.config._get_config", return_value=config):
+            send({"dynamic_instrumentation": json.dumps(effective)}, b"narrow")
+            client.update_remote_config_status.assert_called_with(
+                remote_config_hash=b"narrow", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
+            )
+            client.update_effective_config.assert_called_with(
+                {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
+                content_type="application/json",
+            )
+
+            send({"dynamic_instrumentation": {reference: {"capture_args": ["secret"]}}}, b"reject")
+            client.update_remote_config_status.assert_called_with(
+                remote_config_hash=b"reject",
+                status=opamp_pb2.RemoteConfigStatuses_FAILED,
+                error_message=f"dynamic_instrumentation: ConfigWrap arguments for {reference!r} are not locally approved",
+            )
+            client.update_effective_config.assert_called_with(
+                {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
+                content_type="application/json",
+            )
+            self.assertEqual(Service.calculate(4, secret="hidden"), 10.0)
+
+            send({"dynamic_instrumentation": {}}, b"disable")
+            self.assertEqual(config.to_dict()["dynamic_instrumentation"], {})
+            self.assertEqual(Service.calculate(5), 12.5)
+
+            send({}, b"restore")
+            self.assertEqual(
+                config.to_dict()["dynamic_instrumentation"], {reference: {**local, "events": sorted(local["events"])}}
+            )
+            self.assertEqual(Service.calculate(6), 15.0)
+
+        narrowed_span, restored_span = self.exporter.get_finished_spans()
+        self.assertEqual(narrowed_span.attributes, {"configwrap.argument.value": 4})
+        self.assertEqual(
+            restored_span.attributes,
+            {"configwrap.argument.value": 6, "configwrap.argument.factor": 2.5, "configwrap.return_value": 15.0},
+        )
+
+    def test_remote_update_rejects_unknown_target_without_importing_it(self) -> None:
+        reference = f"{__name__}:Service.echo"
+        self.instrument({reference: {"capture_args": ["value"]}})
+        with patch("elasticotel.instrumentation.configwrap._config.import_module") as import_module:
+            with self.assertRaisesRegex(ValueError, "not locally approved"):
+                self.instrumentor.update_targets({reference: {}, "remote_only:unapproved": {}})
+            import_module.assert_not_called()
+        self.assertEqual(Service().echo("hello"), "hello")
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {"configwrap.argument.value": "hello"})
+
+    def test_remote_update_rolls_back_monitoring_masks_on_failure(self) -> None:
+        self.instrument({f"{__name__}:Service.echo": {}, f"{__name__}:identity": {}})
+        monitoring = getattr(sys, "monitoring", None)
+        set_local_events = monitoring.set_local_events
+        calls = 0
+
+        def fail_second_mask(tool_id: int, code: object, events: int) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise ValueError("test failure")
+            set_local_events(tool_id, code, events)
+
+        with (
+            patch.object(monitoring, "set_local_events", side_effect=fail_second_mask),
+            self.assertRaisesRegex(RuntimeError, "Could not update ConfigWrap monitoring"),
+        ):
+            self.instrumentor.update_targets({})
+        self.assertEqual(Service().echo("hello"), "hello")
+        self.assertEqual(identity(3), 3)
+        self.assertEqual(len(self.exporter.get_finished_spans()), 2)
+
+    def test_removal_during_span_creation_keeps_return_event(self) -> None:
+        self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
+        processor = Mock()
+        processor.on_start.side_effect = lambda *_args, **_kwargs: self.instrumentor.update_targets({})
+        self.provider.add_span_processor(processor)
+
+        self.assertEqual(identity(3), 3)
+        self.assertEqual(identity(4), 4)
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {"configwrap.return_value": 3})
+
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
 class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
+    async def test_removed_target_finishes_its_suspended_span(self) -> None:
+        provider, exporter = make_provider()
+        self.addCleanup(provider.shutdown)
+        instrumentor = ConfigWrapInstrumentor()
+        reference = f"{__name__}:wait_for_release"
+        instrumentor.instrument(
+            tracer_provider=provider,
+            targets={reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}},
+        )
+        self.addCleanup(instrumentor.uninstrument)
+        release = asyncio.Event()
+        task = asyncio.create_task(wait_for_release("in flight", release))
+        await asyncio.sleep(0)
+
+        self.assertEqual(instrumentor.update_targets({}), {})
+        monitoring = getattr(sys, "monitoring", None)
+        tool_id = instrumentor._tool_id
+        code = wait_for_release.__code__
+        self.assertEqual(monitoring.get_local_events(tool_id, code), monitoring.events.PY_RETURN)
+        ready = asyncio.Event()
+        ready.set()
+        self.assertEqual(await wait_for_release("new call", ready), "new call")
+        self.assertEqual(exporter.get_finished_spans(), ())
+        release.set()
+        self.assertEqual(await task, "in flight")
+
+        (span,) = exporter.get_finished_spans()
+        self.assertEqual(monitoring.get_local_events(tool_id, code), monitoring.events.NO_EVENTS)
+        self.assertEqual(
+            span.attributes,
+            {"configwrap.argument.value": "in flight", "configwrap.return_value": "in flight"},
+        )
+        self.assertIn(reference, instrumentor.update_targets())
+        self.assertEqual(await wait_for_release("restored", ready), "restored")
+        self.assertEqual(len(exporter.get_finished_spans()), 2)
+
     async def test_concurrent_calls_keep_their_own_parent_and_return(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from importlib import import_module
 from inspect import CO_VARARGS, CO_VARKEYWORDS, getattr_static
@@ -22,9 +22,14 @@ _SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
 @dataclass(frozen=True)
 class Target:
     name: str
+    reference: str
     code: CodeType
     arguments: tuple[str, ...]
-    capture_return: bool
+    events: frozenset[str]
+
+    @property
+    def capture_return(self) -> bool:
+        return "PY_RETURN" in self.events
 
 
 def _as_function(member: object) -> FunctionType | None:
@@ -93,24 +98,28 @@ def _parameter_names(code: CodeType) -> tuple[str, ...]:
     return code.co_varnames[:count]
 
 
-def _parse_targets(reference: str, settings: object) -> list[Target]:
+def _target_options(settings: object) -> tuple[frozenset[str], tuple[str, ...]]:
     if not isinstance(settings, Mapping):
         raise TypeError("Expected a mapping for a target")
     options = cast(Mapping[object, object], settings)
     if options.keys() - {"events", "capture_args"}:
         raise ValueError("Expected events and capture_args settings")
 
-    events = _string_list(options.get("events", ("PY_START",)))
-    if not events or set(events) - _SUPPORTED_EVENTS:
+    events = frozenset(_string_list(options.get("events", ("PY_START",))))
+    if not events or events - _SUPPORTED_EVENTS:
         raise ValueError("Expected PY_START or PY_RETURN events")
 
     arguments = _string_list(options.get("capture_args", ()))
     if arguments and "PY_START" not in events:
         raise ValueError("Capturing arguments requires PY_START")
-    capture_all = arguments == ("*",)
-    if "*" in arguments and not capture_all:
+    if "*" in arguments and arguments != ("*",):
         raise ValueError("Use '*' on its own to capture all arguments")
+    return events, arguments
 
+
+def _parse_targets(reference: str, settings: object) -> list[Target]:
+    events, arguments = _target_options(settings)
+    capture_all = arguments == ("*",)
     targets: list[Target] = []
     for name, function in _resolve_functions(reference):
         code = function.__code__
@@ -118,8 +127,35 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
         selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
         if name == reference and not capture_all and selected != arguments:
             raise ValueError("Unknown argument name")
-        targets.append(Target(name, code, selected, "PY_RETURN" in events))
+        targets.append(Target(name, reference, code, selected, events))
     return targets
+
+
+def select_remote_targets(approved: Mapping[int, Target], configured: object) -> dict[int, Target]:
+    if not isinstance(configured, Mapping):
+        raise TypeError("Expected a mapping of ConfigWrap targets")
+
+    by_reference: dict[str, list[tuple[int, Target]]] = {}
+    for code_id, target in approved.items():
+        by_reference.setdefault(target.reference, []).append((code_id, target))
+
+    selected: dict[int, Target] = {}
+    for reference, settings in cast(Mapping[object, object], configured).items():
+        if not isinstance(reference, str) or reference not in by_reference:
+            raise ValueError(f"ConfigWrap target {reference!r} is not locally approved")
+        matches = by_reference[reference]
+        events, arguments = _target_options(settings)
+        if events - matches[0][1].events:
+            raise ValueError(f"ConfigWrap events for {reference!r} are not locally approved")
+        capture_all = arguments == ("*",)
+        allowed = {argument for _, target in matches for argument in target.arguments}
+        if not capture_all and set(arguments) - allowed:
+            raise ValueError(f"ConfigWrap arguments for {reference!r} are not locally approved")
+
+        for code_id, target in matches:
+            capture = target.arguments if capture_all else tuple(arg for arg in arguments if arg in target.arguments)
+            selected[code_id] = replace(target, arguments=capture, events=events)
+    return selected
 
 
 def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:

@@ -16,8 +16,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -50,6 +52,7 @@ from elasticotel.distro.environment_variables import (
     ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME,
 )
 from elasticotel.distro.sanitization import _sanitize_headers_env_vars
+from elasticotel.instrumentation.configwrap import ConfigWrapInstrumentor
 from elasticotel.sdk.sampler import DefaultSampler
 from elasticotel.sdk.trace import tracer_configurator
 from elasticotel.sdk.trace.span_name import parse_entry_span_name_groups, span_name_settings
@@ -73,6 +76,7 @@ DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME = "false"
 DEFAULT_ENTRY_SPAN_NAME_GROUPS = ""
 
 DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY = "deactivate_instrumentations"
+DYNAMIC_INSTRUMENTATION_CONFIG_KEY = "dynamic_instrumentation"
 LOGGING_LEVEL_CONFIG_KEY = "logging_level"
 SAMPLING_RATE_CONFIG_KEY = "sampling_rate"
 USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY = "use_path_as_entry_span_name"
@@ -135,15 +139,19 @@ class Config:
     entry_span_name_groups = ConfigItem(
         default=DEFAULT_ENTRY_SPAN_NAME_GROUPS, from_env_var=ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
     )
+    dynamic_instrumentation: dict[str, dict[str, list[str]]] | None = None
 
     def to_dict(self):
-        return {
+        result: dict[str, object] = {
             LOGGING_LEVEL_CONFIG_KEY: self.logging_level.value,
             SAMPLING_RATE_CONFIG_KEY: self.sampling_rate.value,
             DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY: self.deactivate_instrumentations.value,
             USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY: self.use_path_as_entry_span_name.value,
             ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY: self.entry_span_name_groups.value,
         }
+        if self.dynamic_instrumentation is not None:
+            result[DYNAMIC_INSTRUMENTATION_CONFIG_KEY] = self.dynamic_instrumentation
+        return result
 
     def log_env_vars(self):
         # log all the environment variables that starts with OTEL_ or ELASTIC_OTEL_ to ease troubleshooting
@@ -343,6 +351,21 @@ def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
     logger.debug('Updated entry_span_name_groups to "%s"', value)
     if _config:
         _config.entry_span_name_groups.update(value=value)
+
+
+def _handle_dynamic_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
+    has_override = DYNAMIC_INSTRUMENTATION_CONFIG_KEY in remote_config
+    targets = remote_config.get(DYNAMIC_INSTRUMENTATION_CONFIG_KEY)
+    try:
+        if isinstance(targets, str):
+            targets = json.loads(targets)
+        if has_override and targets is None:
+            raise TypeError("Expected a mapping of ConfigWrap targets")
+        effective = ConfigWrapInstrumentor().update_targets(targets)
+    except (TypeError, ValueError, RuntimeError) as exc:
+        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: {exc}")
+    if config := _get_config():
+        config.dynamic_instrumentation = effective if effective or has_override else None
     return ConfigUpdate()
 
 
@@ -391,6 +414,10 @@ class EDOTOpAMPCallbacks(OpAMPCallbacks):
                         error_messages.append(config_update.error_message)
 
                     config_update = _handle_entry_span_name_groups(remote_config)
+                    if config_update.error_message:
+                        error_messages.append(config_update.error_message)
+
+                    config_update = _handle_dynamic_instrumentation(remote_config)
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
         except (OpAMPRemoteConfigParseException, OpAMPRemoteConfigDecodeException) as exc:
