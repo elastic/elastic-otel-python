@@ -19,7 +19,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from elasticotel.distro.config import Config, EDOTOpAMPCallbacks
-from elasticotel.instrumentation.configwrap import ConfigWrapInstrumentor
+from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor
 from elasticotel.sdk.sampler import DefaultSampler
 
 
@@ -81,9 +81,9 @@ def make_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     return provider, exporter
 
 
-class TestConfigWrapInstrumentor(TestCase):
+class TestDynamicInstrumentationInstrumentor(TestCase):
     def test_instrumentation_lifecycle(self) -> None:
-        instrumentor = ConfigWrapInstrumentor()
+        instrumentor = DynamicInstrumentationInstrumentor()
         instrumentor.instrument()
         try:
             self.assertTrue(instrumentor.is_instrumented_by_opentelemetry)
@@ -93,10 +93,10 @@ class TestConfigWrapInstrumentor(TestCase):
 
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
-class TestConfigWrapSpans(TestCase):
+class TestDynamicInstrumentationSpans(TestCase):
     def setUp(self) -> None:
         self.provider, self.exporter = make_provider()
-        self.instrumentor = ConfigWrapInstrumentor()
+        self.instrumentor = DynamicInstrumentationInstrumentor()
         self.addCleanup(self.provider.shutdown)
 
     def instrument(self, targets: dict[str, object] | None = None) -> None:
@@ -122,9 +122,9 @@ class TestConfigWrapSpans(TestCase):
         self.assertIs(child.kind, trace.SpanKind.INTERNAL)
         self.assertEqual(child.parent, parent.get_span_context())
         expected = {
-            "configwrap.argument.value": 4,
-            "configwrap.argument.factor": 2.5,
-            "configwrap.return_value": 10.0,
+            "dynamic_instrumentation.argument.value": 4,
+            "dynamic_instrumentation.argument.factor": 2.5,
+            "dynamic_instrumentation.return_value": 10.0,
         }
         self.assertEqual(child.attributes, expected)
         self.assertEqual(
@@ -135,15 +135,15 @@ class TestConfigWrapSpans(TestCase):
     def test_env_configuration_skips_invalid_target_and_honors_suppression(
         self,
     ) -> None:
-        missing = "configwrap_missing_module:missing"
+        missing = "dynamic_instrumentation_missing_module:missing"
         reference = f"{__name__}:Service.enabled"
         config = {
             missing: {},
             reference: {"events": ["PY_START"], "capture_args": ["flag"]},
         }
         with (
-            patch.dict("os.environ", OTEL_PYTHON_CONFIGWRAP_TARGETS=json.dumps(config)),
-            self.assertLogs("elasticotel.instrumentation.configwrap", "WARNING"),
+            patch.dict("os.environ", OTEL_PYTHON_DYNAMIC_INSTRUMENTATION_TARGETS=json.dumps(config)),
+            self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING"),
         ):
             self.instrument()
         with suppress_instrumentation():
@@ -151,8 +151,8 @@ class TestConfigWrapSpans(TestCase):
         self.assertTrue(Service.enabled(True))
 
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"configwrap.argument.flag": True})
-        self.assertIs((span.attributes or {})["configwrap.argument.flag"], True)
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.flag": True})
+        self.assertIs((span.attributes or {})["dynamic_instrumentation.argument.flag"], True)
 
     def test_return_only_and_unsupported_values(self) -> None:
         self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
@@ -163,8 +163,8 @@ class TestConfigWrapSpans(TestCase):
         self.assertEqual(identity("result"), "result")
         first, second, third = self.exporter.get_finished_spans()
         self.assertEqual(first.attributes, {})
-        self.assertEqual(second.attributes, {"configwrap.return_value": 1 << 63})
-        self.assertEqual(third.attributes, {"configwrap.return_value": "result"})
+        self.assertEqual(second.attributes, {"dynamic_instrumentation.return_value": 1 << 63})
+        self.assertEqual(third.attributes, {"dynamic_instrumentation.return_value": "result"})
 
     def test_sequence_is_exported_on_entry_and_return(self) -> None:
         self.instrument(
@@ -181,8 +181,8 @@ class TestConfigWrapSpans(TestCase):
         self.assertEqual(
             span.attributes,
             {
-                "configwrap.argument.value": (1, 2),
-                "configwrap.return_value": (1, 2),
+                "dynamic_instrumentation.argument.value": (1, 2),
+                "dynamic_instrumentation.return_value": (1, 2),
             },
         )
 
@@ -204,17 +204,17 @@ class TestConfigWrapSpans(TestCase):
         tracer.start_span.assert_called_once_with(
             reference,
             kind=trace.SpanKind.INTERNAL,
-            attributes={"configwrap.argument.value": value},
+            attributes={"dynamic_instrumentation.argument.value": value},
         )
         span = tracer.start_span.return_value
-        span.set_attribute.assert_called_once_with("configwrap.return_value", value)
+        span.set_attribute.assert_called_once_with("dynamic_instrumentation.return_value", value)
         span.end.assert_called_once_with()
 
     def test_instance_method_and_default_events(self) -> None:
         self.instrument({f"{__name__}:Service.echo": {"capture_args": ["value"]}})
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"configwrap.argument.value": "hello"})
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
 
     def test_method_pattern_discovers_each_signature(self) -> None:
         reference = f"{__name__}:WildcardService"
@@ -230,11 +230,11 @@ class TestConfigWrapSpans(TestCase):
             {span.name: span.attributes for span in spans},
             {
                 f"{reference}.foo": {
-                    "configwrap.argument.value": 3,
-                    "configwrap.argument.label": "ready",
+                    "dynamic_instrumentation.argument.value": 3,
+                    "dynamic_instrumentation.argument.label": "ready",
                 },
-                f"{reference}.foo2": {"configwrap.argument.count": 5},
-                f"{reference}.foo_inherited": {"configwrap.argument.flag": True},
+                f"{reference}.foo2": {"dynamic_instrumentation.argument.count": 5},
+                f"{reference}.foo_inherited": {"dynamic_instrumentation.argument.flag": True},
             },
         )
         self.assertEqual(len(spans), 3)
@@ -248,11 +248,11 @@ class TestConfigWrapSpans(TestCase):
 
         first, second = self.exporter.get_finished_spans()
         self.assertEqual(first.attributes, {})
-        self.assertEqual(second.attributes, {"configwrap.argument.count": 5})
+        self.assertEqual(second.attributes, {"dynamic_instrumentation.argument.count": 5})
 
     def test_method_pattern_without_matches_is_logged(self) -> None:
         reference = f"{__name__}:WildcardService.missing*"
-        with self.assertLogs("elasticotel.instrumentation.configwrap", "WARNING") as logs:
+        with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
             self.instrument({reference: {}})
         self.assertIn(reference, logs.output[0])
 
@@ -298,7 +298,7 @@ class TestConfigWrapSpans(TestCase):
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"reject",
                 status=opamp_pb2.RemoteConfigStatuses_FAILED,
-                error_message=f"dynamic_instrumentation: ConfigWrap arguments for {reference!r} are not locally approved",
+                error_message=f"dynamic_instrumentation: dynamic instrumentation arguments for {reference!r} are not locally approved",
             )
             client.update_effective_config.assert_called_with(
                 {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
@@ -317,22 +317,26 @@ class TestConfigWrapSpans(TestCase):
             self.assertEqual(Service.calculate(6), 15.0)
 
         narrowed_span, restored_span = self.exporter.get_finished_spans()
-        self.assertEqual(narrowed_span.attributes, {"configwrap.argument.value": 4})
+        self.assertEqual(narrowed_span.attributes, {"dynamic_instrumentation.argument.value": 4})
         self.assertEqual(
             restored_span.attributes,
-            {"configwrap.argument.value": 6, "configwrap.argument.factor": 2.5, "configwrap.return_value": 15.0},
+            {
+                "dynamic_instrumentation.argument.value": 6,
+                "dynamic_instrumentation.argument.factor": 2.5,
+                "dynamic_instrumentation.return_value": 15.0,
+            },
         )
 
     def test_remote_update_rejects_unknown_target_without_importing_it(self) -> None:
         reference = f"{__name__}:Service.echo"
         self.instrument({reference: {"capture_args": ["value"]}})
-        with patch("elasticotel.instrumentation.configwrap._config.import_module") as import_module:
+        with patch("elasticotel.instrumentation.dynamic_instrumentation._config.import_module") as import_module:
             with self.assertRaisesRegex(ValueError, "not locally approved"):
                 self.instrumentor.update_targets({reference: {}, "remote_only:unapproved": {}})
             import_module.assert_not_called()
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"configwrap.argument.value": "hello"})
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
 
     def test_remote_update_rolls_back_monitoring_masks_on_failure(self) -> None:
         self.instrument({f"{__name__}:Service.echo": {}, f"{__name__}:identity": {}})
@@ -349,7 +353,7 @@ class TestConfigWrapSpans(TestCase):
 
         with (
             patch.object(monitoring, "set_local_events", side_effect=fail_second_mask),
-            self.assertRaisesRegex(RuntimeError, "Could not update ConfigWrap monitoring"),
+            self.assertRaisesRegex(RuntimeError, "Could not update dynamic instrumentation monitoring"),
         ):
             self.instrumentor.update_targets({})
         self.assertEqual(Service().echo("hello"), "hello")
@@ -365,15 +369,15 @@ class TestConfigWrapSpans(TestCase):
         self.assertEqual(identity(3), 3)
         self.assertEqual(identity(4), 4)
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"configwrap.return_value": 3})
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": 3})
 
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
-class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
+class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
     async def test_removed_target_finishes_its_suspended_span(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = ConfigWrapInstrumentor()
+        instrumentor = DynamicInstrumentationInstrumentor()
         reference = f"{__name__}:wait_for_release"
         instrumentor.instrument(
             tracer_provider=provider,
@@ -400,7 +404,10 @@ class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
         self.assertEqual(monitoring.get_local_events(tool_id, code), monitoring.events.NO_EVENTS)
         self.assertEqual(
             span.attributes,
-            {"configwrap.argument.value": "in flight", "configwrap.return_value": "in flight"},
+            {
+                "dynamic_instrumentation.argument.value": "in flight",
+                "dynamic_instrumentation.return_value": "in flight",
+            },
         )
         self.assertIn(reference, instrumentor.update_targets())
         self.assertEqual(await wait_for_release("restored", ready), "restored")
@@ -409,7 +416,7 @@ class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
     async def test_concurrent_calls_keep_their_own_parent_and_return(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = ConfigWrapInstrumentor()
+        instrumentor = DynamicInstrumentationInstrumentor()
         instrumentor.instrument(
             tracer_provider=provider,
             targets={
@@ -439,15 +446,15 @@ class TestConfigWrapAsyncSpans(IsolatedAsyncioTestCase):
         self.assertEqual(len(children), 2)
         for span in children:
             attributes = span.attributes or {}
-            value = attributes["configwrap.argument.value"]
+            value = attributes["dynamic_instrumentation.argument.value"]
             self.assertIsInstance(value, str)
-            self.assertEqual(attributes["configwrap.return_value"], value)
+            self.assertEqual(attributes["dynamic_instrumentation.return_value"], value)
             self.assertEqual(span.parent, parents[str(value)])
 
     async def test_cancellation_ends_span(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = ConfigWrapInstrumentor()
+        instrumentor = DynamicInstrumentationInstrumentor()
         instrumentor.instrument(
             tracer_provider=provider,
             targets={f"{__name__}:wait_for_release": {"events": ["PY_RETURN"]}},

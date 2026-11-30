@@ -542,15 +542,15 @@ You can change both options at runtime through [central configuration](#central-
 
 Neither option is available with [declarative configuration](#declarative-configuration).
 
-## Trace specific Python functions
+## Dynamic instrumentation
 
-Use ConfigWrap with CPython 3.12 or later to create internal spans for selected functions or methods.
+Use dynamic instrumentation with CPython 3.12 or later to create internal spans for selected functions or methods.
 Install the `config` extra and add the following block to your [declarative configuration file](#declarative-configuration).
 
 ```yaml
 instrumentation/development:
   python:
-    configwrap:
+    dynamic_instrumentation:
       targets:
         "orders.checkout:OrderService.checkout*":
           events: [PY_START, PY_RETURN]
@@ -558,16 +558,16 @@ instrumentation/development:
 ```
 
 Set `OTEL_CONFIG_FILE` to the configuration file path and start the application with `opentelemetry-instrument`.
-Add `configwrap` to the comma-separated `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS` list to skip the duplicate activation by the CLI.
-The YAML loader activates ConfigWrap using the targets above.
+Add `dynamic_instrumentation` to the comma-separated `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS` list to skip the duplicate activation by the CLI.
+The YAML loader activates dynamic instrumentation using the targets above.
 
 Use `module:function` for a function or `module:Class.method` for a method.
 A `*` in the method name matches multiple methods, including inherited methods.
-ConfigWrap imports the configured modules at startup, so use trusted configuration.
+Dynamic instrumentation imports the configured modules at startup, so use trusted configuration.
 
-`PY_START` is the default event. It captures the selected parameters as `configwrap.argument.<name>` attributes.
+`PY_START` is the default event. It captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
-`PY_RETURN` adds the result as `configwrap.return_value` on the same span.
+`PY_RETURN` adds the result as `dynamic_instrumentation.return_value` on the same span.
 Choose arguments and return values that are suitable for export.
 
 ## LLM settings

@@ -15,7 +15,7 @@ from types import CodeType, FunctionType
 from typing import cast
 
 _LOGGER = getLogger(__name__)
-_CONFIG_ENV = "OTEL_PYTHON_CONFIGWRAP_TARGETS"
+_CONFIG_ENV = "OTEL_PYTHON_DYNAMIC_INSTRUMENTATION_TARGETS"
 _SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
 
 
@@ -133,7 +133,7 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
 
 def select_remote_targets(approved: Mapping[int, Target], configured: object) -> dict[int, Target]:
     if not isinstance(configured, Mapping):
-        raise TypeError("Expected a mapping of ConfigWrap targets")
+        raise TypeError("Expected a mapping of dynamic instrumentation targets")
 
     by_reference: dict[str, list[tuple[int, Target]]] = {}
     for code_id, target in approved.items():
@@ -142,15 +142,15 @@ def select_remote_targets(approved: Mapping[int, Target], configured: object) ->
     selected: dict[int, Target] = {}
     for reference, settings in cast(Mapping[object, object], configured).items():
         if not isinstance(reference, str) or reference not in by_reference:
-            raise ValueError(f"ConfigWrap target {reference!r} is not locally approved")
+            raise ValueError(f"dynamic instrumentation target {reference!r} is not locally approved")
         matches = by_reference[reference]
         events, arguments = _target_options(settings)
         if events - matches[0][1].events:
-            raise ValueError(f"ConfigWrap events for {reference!r} are not locally approved")
+            raise ValueError(f"dynamic instrumentation events for {reference!r} are not locally approved")
         capture_all = arguments == ("*",)
         allowed = {argument for _, target in matches for argument in target.arguments}
         if not capture_all and set(arguments) - allowed:
-            raise ValueError(f"ConfigWrap arguments for {reference!r} are not locally approved")
+            raise ValueError(f"dynamic instrumentation arguments for {reference!r} are not locally approved")
 
         for code_id, target in matches:
             capture = target.arguments if capture_all else tuple(arg for arg in arguments if arg in target.arguments)
@@ -170,7 +170,7 @@ def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
             return {}
 
     if not isinstance(configured, Mapping):
-        _LOGGER.warning("ConfigWrap targets must be a mapping")
+        _LOGGER.warning("Dynamic instrumentation targets must be a mapping")
         return {}
 
     targets: dict[int, Target] = {}
@@ -178,12 +178,12 @@ def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
         try:
             matches = _parse_targets(reference, settings)
         except (Exception, SystemExit):  # noqa: BLE001 - target imports run application code
-            _LOGGER.warning("Could not configure ConfigWrap target %r", reference)
+            _LOGGER.warning("Could not configure dynamic instrumentation target %r", reference)
             continue
         for target in matches:
             code_id = id(target.code)
             if code_id in targets:
-                _LOGGER.warning("Ignoring duplicate ConfigWrap target %s", target.name)
+                _LOGGER.warning("Ignoring duplicate dynamic instrumentation target %s", target.name)
                 continue
             targets[code_id] = target
     return targets

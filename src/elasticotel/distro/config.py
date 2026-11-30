@@ -52,7 +52,6 @@ from elasticotel.distro.environment_variables import (
     ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME,
 )
 from elasticotel.distro.sanitization import _sanitize_headers_env_vars
-from elasticotel.instrumentation.configwrap import ConfigWrapInstrumentor
 from elasticotel.sdk.sampler import DefaultSampler
 from elasticotel.sdk.trace import tracer_configurator
 from elasticotel.sdk.trace.span_name import parse_entry_span_name_groups, span_name_settings
@@ -354,14 +353,16 @@ def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
 
 
 def _handle_dynamic_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
+    from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor
+
     has_override = DYNAMIC_INSTRUMENTATION_CONFIG_KEY in remote_config
     targets = remote_config.get(DYNAMIC_INSTRUMENTATION_CONFIG_KEY)
     try:
         if isinstance(targets, str):
             targets = json.loads(targets)
         if has_override and targets is None:
-            raise TypeError("Expected a mapping of ConfigWrap targets")
-        effective = ConfigWrapInstrumentor().update_targets(targets)
+            raise TypeError("Expected a mapping of dynamic instrumentation targets")
+        effective = DynamicInstrumentationInstrumentor().update_targets(targets)
     except (TypeError, ValueError, RuntimeError) as exc:
         return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: {exc}")
     if config := _get_config():

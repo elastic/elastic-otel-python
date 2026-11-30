@@ -19,12 +19,12 @@ from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 from opentelemetry.util.types import AnyValue, Attributes
 
 from elasticotel.distro.version import __version__
-from elasticotel.instrumentation.configwrap._config import Target, load_targets, select_remote_targets
+from elasticotel.instrumentation.dynamic_instrumentation._config import Target, load_targets, select_remote_targets
 
 _LOGGER = getLogger(__name__)
 _TOOL_IDS = (3, 4)
-_ARGUMENT_PREFIX = "configwrap.argument."
-_RETURN_VALUE = "configwrap.return_value"
+_ARGUMENT_PREFIX = "dynamic_instrumentation.argument."
+_RETURN_VALUE = "dynamic_instrumentation.return_value"
 _MISSING = object()
 
 if sys.version_info >= (3, 12):
@@ -64,7 +64,7 @@ def _is_attribute_value(value: object, ancestors: set[int] | None = None) -> Typ
         ancestors.remove(object_id)
 
 
-class ConfigWrapInstrumentor(BaseInstrumentor):
+class DynamicInstrumentationInstrumentor(BaseInstrumentor):
     """Instrumentor for configuration-driven function wrapping."""
 
     _lock: Lock = Lock()
@@ -85,7 +85,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
         **kwargs: Any,
     ) -> None:
         if monitoring is None:
-            _LOGGER.debug("ConfigWrap requires Python 3.12 or newer")
+            _LOGGER.debug("Dynamic instrumentation requires Python 3.12 or newer")
             return
         configured = load_targets(targets)
         if not configured:
@@ -94,12 +94,12 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
         tracer = trace.get_tracer(__name__, __version__, tracer_provider)
         for tool_id in _TOOL_IDS:
             try:
-                monitoring.use_tool_id(tool_id, "opentelemetry-configwrap")
+                monitoring.use_tool_id(tool_id, "opentelemetry-dynamic-instrumentation")
             except ValueError:
                 continue
             break
         else:
-            _LOGGER.warning("No sys.monitoring tool ID available for ConfigWrap")
+            _LOGGER.warning("No sys.monitoring tool ID available for dynamic instrumentation")
             return
 
         events = monitoring.events
@@ -118,7 +118,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
                     monitoring.set_local_events(tool_id, target.code, events.PY_START | events.PY_RETURN)
         except Exception:  # noqa: BLE001
             self._uninstrument()
-            _LOGGER.warning("Could not enable ConfigWrap monitoring")
+            _LOGGER.warning("Could not enable dynamic instrumentation monitoring")
 
     def update_targets(self, configured: object = None) -> dict[str, dict[str, list[str]]]:
         """Apply remote targets, or restore the local targets when omitted."""
@@ -138,7 +138,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
     def _update_monitoring_masks(self, selected: Mapping[int, Target], changed: set[int]) -> None:
         tool_id = self._tool_id
         if tool_id is None or monitoring is None:
-            raise RuntimeError("ConfigWrap monitoring is unavailable")
+            raise RuntimeError("Dynamic instrumentation monitoring is unavailable")
 
         events = monitoring.events
         both = events.PY_START | events.PY_RETURN
@@ -156,8 +156,8 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
                 try:
                     monitoring.set_local_events(tool_id, code, mask)
                 except Exception:  # noqa: BLE001
-                    _LOGGER.warning("Could not restore a ConfigWrap monitoring mask")
-            raise RuntimeError("Could not update ConfigWrap monitoring") from exc
+                    _LOGGER.warning("Could not restore a dynamic instrumentation monitoring mask")
+            raise RuntimeError("Could not update dynamic instrumentation monitoring") from exc
 
     def _uninstrument(self, **kwargs: Any) -> None:
         with self._lock:
@@ -181,7 +181,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
                 try:
                     invocation.span.end()
                 except Exception:  # noqa: BLE001
-                    _LOGGER.debug("ConfigWrap failed to end a span")
+                    _LOGGER.debug("Dynamic instrumentation failed to end a span")
 
     # Monitoring callbacks run in application frames and must contain SDK failures.
     def _on_start(self, code: CodeType, _offset: int) -> None:
@@ -213,7 +213,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
                 # EDOT's default sampler omits the input attributes from its sampling result.
                 span.set_attributes(attributes)
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("ConfigWrap failed to start a span")
+            _LOGGER.debug("Dynamic instrumentation failed to start a span")
 
     def _track_invocation(
         self,
@@ -243,7 +243,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
         try:
             self._finish(sys._getframe(1), code, value)
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("ConfigWrap failed to finish a span")
+            _LOGGER.debug("Dynamic instrumentation failed to finish a span")
 
     def _on_unwind(self, code: CodeType, _offset: int, _error: BaseException) -> None:
         # PY_UNWIND fires only when an exception escapes this frame.
@@ -251,7 +251,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
             try:
                 self._finish(sys._getframe(1), code)
             except Exception:  # noqa: BLE001
-                _LOGGER.debug("ConfigWrap failed to finish a span")
+                _LOGGER.debug("Dynamic instrumentation failed to finish a span")
 
     def _finish(self, frame: FrameType, code: CodeType, value: object = _MISSING) -> None:
         if monitoring is None:
@@ -270,7 +270,7 @@ class ConfigWrapInstrumentor(BaseInstrumentor):
                     try:
                         monitoring.set_local_events(self._tool_id, code, monitoring.events.NO_EVENTS)
                     except Exception:  # noqa: BLE001
-                        _LOGGER.debug("Could not clear the ConfigWrap return event")
+                        _LOGGER.debug("Could not clear the dynamic instrumentation return event")
         try:
             if invocation.target.capture_return and _is_attribute_value(value):
                 invocation.span.set_attribute(_RETURN_VALUE, value)
