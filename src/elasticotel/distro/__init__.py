@@ -136,6 +136,7 @@ class ElasticOpenTelemetryConfigurator(_OTelSDKConfigurator):
             sdk_kwargs = {}
         else:
             sdk_kwargs = dict(kwargs)
+            # override GRPC and HTTP user agent headers
             sdk_kwargs["exporter_args_map"] = _sdk_exporter_args_map()
 
         super()._configure(**sdk_kwargs)
