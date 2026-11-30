@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
@@ -15,7 +13,6 @@ from types import CodeType, FunctionType
 from typing import cast
 
 _LOGGER = getLogger(__name__)
-_CONFIG_ENV = "OTEL_PYTHON_DYNAMIC_INSTRUMENTATION_TARGETS"
 _SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
 
 
@@ -160,14 +157,7 @@ def select_remote_targets(approved: Mapping[int, Target], configured: object) ->
 
 def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
     if configured is None:
-        raw = os.getenv(_CONFIG_ENV)
-        if not raw:
-            return {}
-        try:
-            configured = json.loads(raw)
-        except ValueError:
-            _LOGGER.warning("Invalid JSON in %s", _CONFIG_ENV)
-            return {}
+        return {}
 
     if not isinstance(configured, Mapping):
         _LOGGER.warning("Dynamic instrumentation targets must be a mapping")

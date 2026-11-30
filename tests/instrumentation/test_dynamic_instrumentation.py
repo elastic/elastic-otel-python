@@ -11,7 +11,6 @@ from unittest.mock import Mock, patch
 
 from opentelemetry import trace
 from opentelemetry._opamp.proto import opamp_pb2
-from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -131,28 +130,6 @@ class TestDynamicInstrumentationSpans(TestCase):
             {key: type(value) for key, value in (child.attributes or {}).items()},
             {key: type(value) for key, value in expected.items()},
         )
-
-    def test_env_configuration_skips_invalid_target_and_honors_suppression(
-        self,
-    ) -> None:
-        missing = "dynamic_instrumentation_missing_module:missing"
-        reference = f"{__name__}:Service.enabled"
-        config = {
-            missing: {},
-            reference: {"events": ["PY_START"], "capture_args": ["flag"]},
-        }
-        with (
-            patch.dict("os.environ", OTEL_PYTHON_DYNAMIC_INSTRUMENTATION_TARGETS=json.dumps(config)),
-            self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING"),
-        ):
-            self.instrument()
-        with suppress_instrumentation():
-            self.assertFalse(Service.enabled(False))
-        self.assertTrue(Service.enabled(True))
-
-        (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.flag": True})
-        self.assertIs((span.attributes or {})["dynamic_instrumentation.argument.flag"], True)
 
     def test_return_only_and_unsupported_values(self) -> None:
         self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})

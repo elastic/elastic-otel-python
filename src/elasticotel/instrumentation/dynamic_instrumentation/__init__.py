@@ -87,6 +87,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
         if monitoring is None:
             _LOGGER.debug("Dynamic instrumentation requires Python 3.12 or newer")
             return
+
         configured = load_targets(targets)
         if not configured:
             return
