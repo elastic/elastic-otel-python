@@ -90,6 +90,43 @@ def _http_exporter_options(signal_headers_env_var: str) -> dict[str, dict[str, s
     }
 
 
+def _sdk_exporter_args_map():
+    # override GRPC and HTTP user agent headers
+    exporter_args_map: dict[type, dict[str, Any]] = {
+        HTTPOTLPLogExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_LOGS_HEADERS),
+        HTTPOTLPMetricExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_METRICS_HEADERS),
+        HTTPOTLPSpanExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_TRACES_HEADERS),
+    }
+    # When running in the k8s operator the bundled grpcio may not be built for the application's Python
+    # version (e.g. cp312 wheels on Python 3.13) and grpc fails to import. The operator exports via
+    # http/protobuf so we don't want to fail if we can't import the grpc exporters.
+    try:
+        from opentelemetry.exporter.otlp.proto.grpc import _USER_AGENT_HEADER_VALUE
+        from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GRPCOTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
+            OTLPMetricExporter as GRPCOTLPMetricExporter,
+        )
+        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+            OTLPSpanExporter as GRPCOTLPSpanExporter,
+        )
+    except ImportError:
+        pass
+    else:
+        otlp_grpc_exporter_options = {
+            "channel_options": (
+                ("grpc.primary_user_agent", f"{EDOT_GRPC_USER_AGENT_HEADER_VALUE} {_USER_AGENT_HEADER_VALUE}"),
+            )
+        }
+        exporter_args_map.update(
+            {
+                GRPCOTLPLogExporter: otlp_grpc_exporter_options,
+                GRPCOTLPMetricExporter: otlp_grpc_exporter_options,
+                GRPCOTLPSpanExporter: otlp_grpc_exporter_options,
+            }
+        )
+    return exporter_args_map
+
+
 class ElasticOpenTelemetryConfigurator(_OTelSDKConfigurator):
     def _configure(self, **kwargs):
         # we delegate the SDK to check if the configuration is available
@@ -99,40 +136,7 @@ class ElasticOpenTelemetryConfigurator(_OTelSDKConfigurator):
             sdk_kwargs = {}
         else:
             sdk_kwargs = dict(kwargs)
-            # override GRPC and HTTP user agent headers
-            exporter_args_map: dict[type, dict[str, Any]] = {
-                HTTPOTLPLogExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_LOGS_HEADERS),
-                HTTPOTLPMetricExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_METRICS_HEADERS),
-                HTTPOTLPSpanExporter: _http_exporter_options(OTEL_EXPORTER_OTLP_TRACES_HEADERS),
-            }
-            # When running in the k8s operator the bundled grpcio may not be built for the application's Python
-            # version (e.g. cp312 wheels on Python 3.13) and grpc fails to import. The operator exports via
-            # http/protobuf so we don't want to fail if we can't import the grpc exporters.
-            try:
-                from opentelemetry.exporter.otlp.proto.grpc import _USER_AGENT_HEADER_VALUE
-                from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GRPCOTLPLogExporter
-                from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
-                    OTLPMetricExporter as GRPCOTLPMetricExporter,
-                )
-                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                    OTLPSpanExporter as GRPCOTLPSpanExporter,
-                )
-            except ImportError:
-                pass
-            else:
-                otlp_grpc_exporter_options = {
-                    "channel_options": (
-                        ("grpc.primary_user_agent", f"{EDOT_GRPC_USER_AGENT_HEADER_VALUE} {_USER_AGENT_HEADER_VALUE}"),
-                    )
-                }
-                exporter_args_map.update(
-                    {
-                        GRPCOTLPLogExporter: otlp_grpc_exporter_options,
-                        GRPCOTLPMetricExporter: otlp_grpc_exporter_options,
-                        GRPCOTLPSpanExporter: otlp_grpc_exporter_options,
-                    }
-                )
-            sdk_kwargs["exporter_args_map"] = exporter_args_map
+            sdk_kwargs["exporter_args_map"] = _sdk_exporter_args_map()
 
         super()._configure(**sdk_kwargs)
 
