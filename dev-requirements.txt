@@ -28,7 +28,7 @@ iniconfig==2.3.1
     # via pytest
 leb128==1.0.9
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
     # via
     #   elastic-opentelemetry (pyproject.toml)
     #   opentelemetry-exporter-http-transport
@@ -42,35 +42,35 @@ opentelemetry-api==1.45.2
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
     #   oteltest
-opentelemetry-exporter-http-transport==0.66b2
+opentelemetry-exporter-http-transport==0.66b3
     # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp==1.45.2
+opentelemetry-exporter-otlp==1.45.3
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-exporter-otlp-common==0.66b2
+opentelemetry-exporter-otlp-common==0.66b3
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-common==1.45.3
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.3
     # via opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.3
     # via opentelemetry-exporter-otlp
-opentelemetry-instrumentation==0.66b2
+opentelemetry-instrumentation==0.66b3
     # via
     #   elastic-opentelemetry (pyproject.toml)
     #   opentelemetry-instrumentation-logging
     #   opentelemetry-instrumentation-system-metrics
     #   opentelemetry-resource-detector-azure
-opentelemetry-instrumentation-logging==0.66b2
+opentelemetry-instrumentation-logging==0.66b3
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-instrumentation-system-metrics==0.66b2
+opentelemetry-instrumentation-system-metrics==0.66b3
     # via elastic-opentelemetry (pyproject.toml)
 opentelemetry-opamp-client==0.5b0
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-proto==1.45.2
+opentelemetry-proto==1.45.3
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -78,11 +78,11 @@ opentelemetry-proto==1.45.2
     #   oteltest
 opentelemetry-resource-detector-azure==0.3.0
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-resource-detector-containerid==0.66b2
+opentelemetry-resource-detector-containerid==0.66b3
     # via elastic-opentelemetry (pyproject.toml)
 opentelemetry-resourcedetector-gcp==1.14.0
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-sdk==1.45.2
+opentelemetry-sdk==1.45.3
     # via
     #   elastic-opentelemetry (pyproject.toml)
     #   opentelemetry-exporter-otlp-common
@@ -94,7 +94,7 @@ opentelemetry-sdk==1.45.2
     #   opentelemetry-sdk-extension-aws
 opentelemetry-sdk-extension-aws==2.1.0
     # via elastic-opentelemetry (pyproject.toml)
-opentelemetry-semantic-conventions==0.66b2
+opentelemetry-semantic-conventions==0.66b3
     # via
     #   elastic-opentelemetry (pyproject.toml)
     #   opentelemetry-instrumentation
