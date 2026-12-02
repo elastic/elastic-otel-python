@@ -1,5 +1,5 @@
 ARG PYTHON_GLIBC_IMAGE="docker.elastic.co/wolfi/python"
-ARG PYTHON_GLIBC_IMAGE_VERSION="v3.15.2-dev@sha256:6f99240314b667cd817b7eef6bb24c21cc79e5b0f46a4b0bf12752379023dedc"
+ARG PYTHON_GLIBC_IMAGE_VERSION="v3.12.16-r3-dev@sha256:e3d5bce2cf1ca97f149a48b50f54828fe2f7dd755864ace763e7a009121b33f2"
 
 ARG IMAGE="docker.elastic.co/wolfi/chainguard-base"
 ARG IMAGE_VERSION="latest@sha256:e682dfc8abcc77e264f244a985f857f3dbdd0162c22d6fc3694defcdf438ff6e"
