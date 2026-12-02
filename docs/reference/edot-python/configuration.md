@@ -22,11 +22,14 @@ Configure the {{edot}} Python (EDOT Python) to send data to Elastic.
 Configure the OpenTelemetry SDK through the mechanisms [documented on the OpenTelemetry website](https://opentelemetry.io/docs/zero-code/python/configuration/). EDOT Python is typically configured with `OTEL_*` environment variables defined by the OpenTelemetry spec. For example:
 
 ```sh
-export OTEL_RESOURCE_ATTRIBUTES=service.name=<app-name>,deployment.environment.name=<env-name>
+export OTEL_SERVICE_NAME=<app-name>
+export OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=<env-name>
 export OTEL_EXPORTER_OTLP_ENDPOINT=https://my-deployment.ingest.us-west1.gcp.cloud.es.io
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=ApiKey P....l"
 opentelemetry-instrument <command to start your service>
 ```
+
+Use `OTEL_SERVICE_NAME` to set the service name. If `service.name` is also set in `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` takes precedence. For a step-by-step setup, refer to [Set up the EDOT Python agent](/reference/edot-python/setup/index.md).
 
 ## Declarative configuration
 

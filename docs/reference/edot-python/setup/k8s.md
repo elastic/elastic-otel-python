@@ -154,6 +154,8 @@ For this example, we assume the application you're instrumenting is a deployment
 
     Make sure the environment variable `OTEL_EXPORTER_OTLP_ENDPOINT` points to a valid endpoint and there's network communication between the Pod and the endpoint.
 
+    The operator sets `OTEL_SERVICE_NAME` from the `resource.opentelemetry.io/service.name` Pod annotation if present, and otherwise derives it from the workload name. To use a different service name, set the annotation, or set `OTEL_SERVICE_NAME` in the container environment. For details, refer to [Configure resource attributes](https://opentelemetry.io/docs/platforms/kubernetes/operator/automatic/#configure-resource-attributes) in the OpenTelemetry documentation.
+
 5. Confirm data is flowing to **{{kib}}**:
 
     - Open **Observability** → **Applications** → **Service inventory**, and determine if:
