@@ -66,7 +66,9 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=ApiKey <api-key>"
 * `OTEL_EXPORTER_OTLP_ENDPOINT`: The full URL of the endpoint where data is sent.
 * `OTEL_EXPORTER_OTLP_HEADERS`: A comma-separated list of `key=value` pairs added to the headers of every request. This is typically used for authentication information.
 
-If your application sends data to {{agent}} configured as an OTel Collector on the same host, you can skip `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. EDOT Python sends data over gRPC to `localhost:4317` by default, so the Collector must listen on that port. For the endpoint and API key values for your deployment, refer to the [Observability quickstart](docs-content://solutions/observability/get-started/opentelemetry/quickstart/index.md).
+If your application sends data to {{agent}} configured as an OTel Collector on the same host, you can skip `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. EDOT Python sends data over gRPC to `localhost:4317` by default, so the Collector must listen on that port.
+
+To find the endpoint and API key values for your deployment, refer to the [Observability quickstart](docs-content://solutions/observability/get-started/opentelemetry/quickstart/index.md).
 ::::
 
 ::::{step} Run EDOT Python
