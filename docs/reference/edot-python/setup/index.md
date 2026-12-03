@@ -63,7 +63,8 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=ApiKey <api-key>"
 
 * `OTEL_SERVICE_NAME`: The name of your service. This makes it easier to recognize your application when reviewing data sent to Elastic. If you also set `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` takes precedence.
 * `OTEL_RESOURCE_ATTRIBUTES`: A comma-separated list of `key=value` resource attributes. Use it to set `deployment.environment.name`, so you can tell data from different environments apart.
-* `OTEL_EXPORTER_OTLP_ENDPOINT`: The full URL of the endpoint where data is sent.
+* `OTEL_EXPORTER_OTLP_ENDPOINT`: The full URL of the endpoint that receives your data.
+* `OTEL_EXPORTER_OTLP_HEADERS`: A comma-separated list of `key=value` pairs that EDOT Python adds to the headers of every request. Use it for authentication information.
 * `OTEL_EXPORTER_OTLP_HEADERS`: A comma-separated list of `key=value` pairs added to the headers of every request. This is typically used for authentication information.
 
 If your application sends data to {{agent}} configured as an OTel Collector on the same host, you can skip `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. EDOT Python sends data over gRPC to `localhost:4317` by default, so the Collector must listen on that port.
