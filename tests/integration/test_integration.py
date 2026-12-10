@@ -415,7 +415,7 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
             f"opentelemetry-instrumentation-wsgi=={OTEL_INSTRUMENTATION_VERSION}",
         ]
 
-    def test_span_name_groups_rename_wsgi_spans(self):
+    def test_entry_span_name_groups_rename_wsgi_spans(self):
         def test_script():
             from wsgiref.util import setup_testing_defaults
 
@@ -431,7 +431,7 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
                 for _ in OpenTelemetryMiddleware(app)(environ, lambda status, headers: None):
                     pass
 
-        env = {"ELASTIC_OTEL_SPAN_NAME_GROUPS": "GET /users/*"}
+        env = {"ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS": "GET /users/*"}
         _, _, _ = self.run_script(test_script, environment_variables=env, wrapper_script="opentelemetry-instrument")
 
         telemetry = self.get_telemetry()

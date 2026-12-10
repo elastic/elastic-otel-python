@@ -37,16 +37,16 @@ from elasticotel.distro import logger as distro_logger
 from elasticotel.distro.config import Config, EDOTOpAMPCallbacks
 from elasticotel.distro.config import logger as config_logger
 from elasticotel.distro.environment_variables import (
+    ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS,
     ELASTIC_OTEL_OPAMP_CERTIFICATE,
     ELASTIC_OTEL_OPAMP_CLIENT_CERTIFICATE,
     ELASTIC_OTEL_OPAMP_CLIENT_KEY,
     ELASTIC_OTEL_OPAMP_ENDPOINT,
-    ELASTIC_OTEL_SPAN_NAME_GROUPS,
     ELASTIC_OTEL_SYSTEM_METRICS_ENABLED,
     ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME,
 )
 from elasticotel.sdk.sampler import DefaultSampler
-from elasticotel.sdk.trace.span_name import SpanNamingSpanExporter, span_name_settings
+from elasticotel.sdk.trace.span_name import SpanNamingSpanProcessor, span_name_settings
 from elasticotel.sdk.trace.tracer_configurator import (
     _updatable_tracer_configurator,
     _UpdatableRuleBasedTracerConfigurator,
@@ -68,7 +68,7 @@ from opentelemetry.sdk.environment_variables import (
     OTEL_TRACES_SAMPLER_ARG,
 )
 from opentelemetry.sdk.trace import TracerProvider, _TracerConfig, sampling
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.util.instrumentation import _scope_name_matches_glob
 from opentelemetry.util._once import Once
 
@@ -141,18 +141,15 @@ class TestDistribution(TestCase):
             OTEL_TRACES_EXPORTER: "console",
             OTEL_METRICS_EXPORTER: "none",
             OTEL_LOGS_EXPORTER: "none",
-            ELASTIC_OTEL_SPAN_NAME_GROUPS: "GET /users/*",
+            ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*",
         },
         clear=True,
     )
     def test_configurator_renames_exported_spans(self):
-        self.addCleanup(span_name_settings.set_span_name_groups, [])
-        with (
-            mock.patch("elasticotel.distro.BatchSpanProcessor", SimpleSpanProcessor),
-            mock.patch("opentelemetry.sdk.trace.export.ConsoleSpanExporter.export") as export_mock,
-        ):
+        self.addCleanup(span_name_settings.set_entry_span_name_groups, None, "test")
+        with mock.patch("opentelemetry.sdk.trace.export.ConsoleSpanExporter.export") as export_mock:
             ElasticOpenTelemetryDistro()._configure()
-            ElasticOpenTelemetryConfigurator()._configure()
+            ElasticOpenTelemetryConfigurator()._configure(export_span_processor=SimpleSpanProcessor)
             trace.get_tracer("test").start_span("GET /users/42").end()
 
         export_mock.assert_called_once()
@@ -163,14 +160,17 @@ class TestDistribution(TestCase):
         {OTEL_TRACES_EXPORTER: "console", OTEL_METRICS_EXPORTER: "none", OTEL_LOGS_EXPORTER: "none"},
         clear=True,
     )
-    def test_configurator_wraps_span_exporter_for_given_export_span_processor(self):
-        export_span_processor = mock.Mock(side_effect=SimpleSpanProcessor)
+    def test_configurator_installs_span_naming_processor_once(self):
+        span_processor = mock.Mock()
 
         ElasticOpenTelemetryDistro()._configure()
-        ElasticOpenTelemetryConfigurator()._configure(export_span_processor=export_span_processor)
+        ElasticOpenTelemetryConfigurator()._configure(span_processors=[span_processor])
 
-        export_span_processor.assert_called_once()
-        self.assertIsInstance(export_span_processor.call_args.args[0], SpanNamingSpanExporter)
+        span_processors = trace.get_tracer_provider()._active_span_processor._span_processors
+        self.assertIs(span_processors[0], span_processor)
+        self.assertEqual(
+            [type(processor) for processor in span_processors[1:]], [SpanNamingSpanProcessor, BatchSpanProcessor]
+        )
 
     @mock.patch.dict("os.environ", {}, clear=True)
     def test_load_instrumentor_call_with_default_kwargs_for_SystemMetricsInstrumentor(self):
@@ -608,7 +608,7 @@ class TestConfig(TestCase):
                 "sampling_rate": "1.0",
                 "deactivate_instrumentations": "",
                 "use_path_as_span_name": "false",
-                "span_name_groups": "",
+                "entry_span_name_groups": "",
             },
         )
 
@@ -674,7 +674,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -711,7 +711,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -748,7 +748,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -785,7 +785,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -822,7 +822,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -856,7 +856,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -896,7 +896,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "0.5",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -936,7 +936,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -978,7 +978,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1018,7 +1018,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1055,7 +1055,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1098,7 +1098,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "*",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1148,7 +1148,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "*",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1190,7 +1190,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
                     "sampling_rate": "1.0",
                     "deactivate_instrumentations": "",
                     "use_path_as_span_name": "false",
-                    "span_name_groups": "",
+                    "entry_span_name_groups": "",
                 }
             },
             content_type="application/json",
@@ -1204,7 +1204,7 @@ class TestEDOTOpAMPCallbacks(TestCase):
 class TestSpanNameConfig(TestCase):
     def setUp(self):
         self.addCleanup(span_name_settings.set_use_path_as_span_name, False)
-        self.addCleanup(span_name_settings.set_span_name_groups, [])
+        self.addCleanup(span_name_settings.set_entry_span_name_groups, None, "test")
 
     def tearDown(self):
         for _logger in Config._get_loggers():
@@ -1215,7 +1215,7 @@ class TestSpanNameConfig(TestCase):
     @staticmethod
     def span_name_config():
         config = span_name_settings._get()
-        return config.use_path, [group.name for group in config.groups]
+        return config.use_path, list(config.groups)
 
     @staticmethod
     def on_message(remote_config: dict, config: Config):
@@ -1231,25 +1231,40 @@ class TestSpanNameConfig(TestCase):
             EDOTOpAMPCallbacks().on_message(agent, client, message)
         return client
 
+    @staticmethod
+    def effective_config(use_path_as_span_name: str, entry_span_name_groups: str):
+        return {
+            "elastic": {
+                "logging_level": "warn",
+                "sampling_rate": "1.0",
+                "deactivate_instrumentations": "",
+                "use_path_as_span_name": use_path_as_span_name,
+                "entry_span_name_groups": entry_span_name_groups,
+            }
+        }
+
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_defaults(self):
         config = Config()
 
         self.assertEqual(config.use_path_as_span_name.value, "false")
-        self.assertEqual(config.span_name_groups.value, "")
+        self.assertEqual(config.entry_span_name_groups.value, "")
         self.assertEqual(self.span_name_config(), (False, []))
 
     @mock.patch.dict(
         os.environ,
-        {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "TRUE", ELASTIC_OTEL_SPAN_NAME_GROUPS: "GET /users/*, GET /orders/*"},
+        {
+            ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "TRUE",
+            ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*, GET /orders/?",
+        },
         clear=True,
     )
     def test_from_environment_variables(self):
         config = Config()
 
         self.assertEqual(config.use_path_as_span_name.value, "true")
-        self.assertEqual(config.span_name_groups.value, "GET /users/*, GET /orders/*")
-        self.assertEqual(self.span_name_config(), (True, ["GET /users/*", "GET /orders/*"]))
+        self.assertEqual(config.entry_span_name_groups.value, "GET /users/*, GET /orders/?")
+        self.assertEqual(self.span_name_config(), (True, ["GET /users/*", "GET /orders/?"]))
 
     @mock.patch.dict(os.environ, {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "yes"}, clear=True)
     def test_invalid_use_path_as_span_name_environment_variable(self):
@@ -1266,79 +1281,111 @@ class TestSpanNameConfig(TestCase):
         self.assertEqual(self.span_name_config(), (False, []))
 
     @mock.patch.dict(os.environ, {}, clear=True)
-    def test_central_config_sets_values(self):
+    def test_central_config_sets_values_without_local_values(self):
         config = Config()
 
-        client = self.on_message({"use_path_as_span_name": "true", "span_name_groups": "GET /users/*"}, config)
+        client = self.on_message({"use_path_as_span_name": "true", "entry_span_name_groups": "GET /users/*"}, config)
 
         self.assertEqual(self.span_name_config(), (True, ["GET /users/*"]))
         client.update_remote_config_status.assert_called_once_with(
             remote_config_hash=b"1234", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
         )
         client.update_effective_config.assert_called_once_with(
-            {
-                "elastic": {
-                    "logging_level": "warn",
-                    "sampling_rate": "1.0",
-                    "deactivate_instrumentations": "",
-                    "use_path_as_span_name": "true",
-                    "span_name_groups": "GET /users/*",
-                }
-            },
-            content_type="application/json",
+            self.effective_config("true", "GET /users/*"), content_type="application/json"
         )
+
+    @mock.patch.dict(os.environ, {ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*, GET /orders/*"}, clear=True)
+    def test_central_config_replaces_local_entry_span_name_groups(self):
+        config = Config()
+
+        client = self.on_message({"entry_span_name_groups": "GET /carts/*"}, config)
+
+        self.assertEqual(self.span_name_config(), (False, ["GET /carts/*"]))
+        client.update_effective_config.assert_called_once_with(
+            self.effective_config("false", "GET /carts/*"), content_type="application/json"
+        )
+
+    @mock.patch.dict(os.environ, {ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*"}, clear=True)
+    def test_central_config_empty_list_turns_off_entry_span_name_groups(self):
+        config = Config()
+
+        client = self.on_message({"entry_span_name_groups": ","}, config)
+
+        self.assertEqual(self.span_name_config(), (False, []))
+        client.update_effective_config.assert_called_once_with(
+            self.effective_config("false", ","), content_type="application/json"
+        )
+
+    @mock.patch.dict(os.environ, {ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: ","}, clear=True)
+    def test_local_empty_list_turns_off_entry_span_name_groups(self):
+        Config()
+
+        self.assertEqual(self.span_name_config(), (False, []))
 
     @mock.patch.dict(
         os.environ,
-        {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "true", ELASTIC_OTEL_SPAN_NAME_GROUPS: "GET /users/*"},
+        {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "true", ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*"},
         clear=True,
     )
-    def test_central_config_missing_keys_reset_to_defaults(self):
+    def test_central_config_removed_values(self):
         config = Config()
-        self.assertEqual(self.span_name_config(), (True, ["GET /users/*"]))
+        self.on_message({"use_path_as_span_name": "true", "entry_span_name_groups": "GET /carts/*"}, config)
+        self.assertEqual(self.span_name_config(), (True, ["GET /carts/*"]))
 
         client = self.on_message({}, config)
 
-        self.assertEqual(self.span_name_config(), (False, []))
+        # use_path_as_span_name resets to its default, entry_span_name_groups restores the local value
+        self.assertEqual(self.span_name_config(), (False, ["GET /users/*"]))
         self.assertEqual(config.use_path_as_span_name.value, "false")
-        self.assertEqual(config.span_name_groups.value, "")
+        self.assertEqual(config.entry_span_name_groups.value, "GET /users/*")
         client.update_remote_config_status.assert_called_once_with(
             remote_config_hash=b"1234", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
         )
 
+    @mock.patch.dict(os.environ, {ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*"}, clear=True)
+    def test_central_config_blank_entry_span_name_groups_restores_local_value(self):
+        config = Config()
+        self.on_message({"entry_span_name_groups": "GET /carts/*"}, config)
+
+        self.on_message({"entry_span_name_groups": " "}, config)
+
+        self.assertEqual(self.span_name_config(), (False, ["GET /users/*"]))
+        self.assertEqual(config.entry_span_name_groups.value, "GET /users/*")
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_central_config_removed_entry_span_name_groups_without_local_value(self):
+        config = Config()
+        self.on_message({"entry_span_name_groups": "GET /carts/*"}, config)
+
+        self.on_message({}, config)
+
+        self.assertEqual(self.span_name_config(), (False, []))
+        self.assertEqual(config.entry_span_name_groups.value, "")
+
     @mock.patch.dict(
         os.environ,
-        {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "true", ELASTIC_OTEL_SPAN_NAME_GROUPS: "GET /users/*"},
+        {ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME: "true", ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS: "GET /users/*"},
         clear=True,
     )
     def test_central_config_invalid_values_keep_current_values(self):
         config = Config()
 
         with self.assertLogs(config_logger, logging.ERROR) as cm:
-            client = self.on_message({"use_path_as_span_name": "bogus", "span_name_groups": 42}, config)
+            client = self.on_message({"use_path_as_span_name": "bogus", "entry_span_name_groups": 42}, config)
 
         self.assertEqual(
             cm.output,
             [
                 "ERROR:elasticotel.distro.config:Invalid `use_path_as_span_name` from config `bogus`",
-                "ERROR:elasticotel.distro.config:Invalid `span_name_groups` from config `42`",
+                "ERROR:elasticotel.distro.config:Invalid `entry_span_name_groups` from config `42`",
             ],
         )
         self.assertEqual(self.span_name_config(), (True, ["GET /users/*"]))
         client.update_remote_config_status.assert_called_once_with(
             remote_config_hash=b"1234",
             status=opamp_pb2.RemoteConfigStatuses_FAILED,
-            error_message="Invalid use_path_as_span_name bogus\nInvalid span_name_groups 42",
+            error_message="Invalid use_path_as_span_name bogus\nInvalid entry_span_name_groups 42",
         )
         client.update_effective_config.assert_called_once_with(
-            {
-                "elastic": {
-                    "logging_level": "warn",
-                    "sampling_rate": "1.0",
-                    "deactivate_instrumentations": "",
-                    "use_path_as_span_name": "true",
-                    "span_name_groups": "GET /users/*",
-                }
-            },
-            content_type="application/json",
+            self.effective_config("true", "GET /users/*"), content_type="application/json"
         )

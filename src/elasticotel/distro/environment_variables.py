@@ -77,11 +77,12 @@ Names HTTP server spans that have no route as ``{method} {path}``, using the URL
 **Default value:** ``false``
 """
 
-ELASTIC_OTEL_SPAN_NAME_GROUPS = "ELASTIC_OTEL_SPAN_NAME_GROUPS"
+ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS = "ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS"
 """
-.. envvar:: ELASTIC_OTEL_SPAN_NAME_GROUPS
+.. envvar:: ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
 
-Comma-separated list of wildcard patterns. A span whose name matches a pattern is renamed to that pattern.
+Comma-separated list of wildcard patterns. An entry span, a span with no parent or a remote parent, whose name matches
+a pattern is renamed to that pattern.
 
 **Default value:** ``not set``
 """

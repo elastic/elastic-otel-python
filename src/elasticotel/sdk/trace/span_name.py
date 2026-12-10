@@ -14,28 +14,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Renaming of spans at export time.
+"""Renaming of spans when they end.
 
 Supports:
 - ``ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME`` / ``use_path_as_span_name``
-- ``ELASTIC_OTEL_SPAN_NAME_GROUPS`` / ``span_name_groups``
+- ``ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS`` / ``entry_span_name_groups``
 """
 
 from __future__ import annotations
 
-import copy
-import re
-from collections.abc import Iterable, Sequence
+import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from opentelemetry.sdk.trace import ReadableSpan
-from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 from opentelemetry.semconv.attributes.http_attributes import (
     HTTP_REQUEST_METHOD,
     HTTP_REQUEST_METHOD_ORIGINAL,
 )
 from opentelemetry.semconv.attributes.url_attributes import URL_PATH
 from opentelemetry.trace import SpanKind
+
+logger = logging.getLogger(__name__)
 
 # Attributes from the old HTTP semantic conventions, which Python instrumentations emit unless
 # OTEL_SEMCONV_STABILITY_OPT_IN is set to http or http/dup.
@@ -45,52 +45,96 @@ _HTTP_TARGET = "http.target"
 # The span name used by HTTP server instrumentations when the request method is not a known one.
 _UNKNOWN_METHOD_SPAN_NAME = "HTTP"
 
+# The characters removed from the start and end of each entry of a comma-separated list.
+_TRIM_CHARACTERS = " \t\r\n"
 
-class _NameGroup:
-    """A wildcard pattern where ``*`` matches zero or more characters. Matching is case-sensitive."""
 
-    __slots__ = ("_regex", "name")
+def wildcard_matches(pattern: str, name: str) -> bool:
+    """Returns whether the pattern matches the whole name.
 
-    def __init__(self, pattern: str):
-        self.name = pattern
-        self._regex = re.compile(".*".join(re.escape(segment) for segment in pattern.split("*")), re.DOTALL)
+    ``*`` matches zero or more characters and ``?`` matches exactly one character. Every other character matches only
+    itself, case-sensitively. A character is one code point.
+    """
+    pattern_index = 0
+    name_index = 0
+    star_index = -1
+    star_name_index = 0
+    while name_index < len(name):
+        if pattern_index < len(pattern) and pattern[pattern_index] == "*":
+            star_index = pattern_index
+            star_name_index = name_index
+            pattern_index += 1
+        elif pattern_index < len(pattern) and pattern[pattern_index] in ("?", name[name_index]):
+            pattern_index += 1
+            name_index += 1
+        elif star_index >= 0:
+            # let the most recent * match one more character and retry the rest of the pattern after it
+            star_name_index += 1
+            name_index = star_name_index
+            pattern_index = star_index + 1
+        else:
+            return False
+    while pattern_index < len(pattern) and pattern[pattern_index] == "*":
+        pattern_index += 1
+    return pattern_index == len(pattern)
 
-    def matches(self, name: str) -> bool:
-        return self._regex.fullmatch(name) is not None
+
+def parse_entry_span_name_groups(value: str | None) -> list[str] | None:
+    """Parses a comma-separated list of patterns.
+
+    Returns None when the value is not set. Otherwise returns the trimmed,
+    non-empty entries in order, which is an empty list for a value such as ``,``.
+    """
+    if value is None or not value.strip(_TRIM_CHARACTERS):
+        return None
+    return [entry for entry in (entry.strip(_TRIM_CHARACTERS) for entry in value.split(",")) if entry]
 
 
 @dataclass(frozen=True)
 class _SpanNameConfig:
     use_path: bool = False
-    groups: tuple[_NameGroup, ...] = ()
+    groups: tuple[str, ...] = ()
 
 
 class SpanNameSettings:
     """Holds the current span naming configuration.
 
-    Updates replace an immutable snapshot so that an exporter reading it on another thread always sees a consistent
-    pair of values.
+    Updates replace an immutable snapshot so that a span ending on another thread always sees a consistent pair of
+    values.
     """
 
     def __init__(self):
         self._config = _SpanNameConfig()
+        self._groups_source: str | None = None
 
     def set_use_path_as_span_name(self, use_path: bool):
         self._config = replace(self._config, use_path=use_path)
 
-    def set_span_name_groups(self, patterns: Iterable[str]):
-        self._config = replace(self._config, groups=tuple(_NameGroup(pattern) for pattern in patterns))
+    def set_entry_span_name_groups(self, patterns: Sequence[str] | None, source: str):
+        if patterns is None:
+            source = "default"
+        groups = tuple(patterns) if patterns is not None else ()
+        if source != self._groups_source or groups != self._config.groups:
+            logger.info("Using %d entry span name groups from %s", len(groups), source)
+            self._groups_source = source
+        if groups != self._config.groups:
+            for pattern in groups:
+                if pattern.startswith(("(?i)", "(?-i)")):
+                    logger.warning(
+                        "Entry span name group %r starts with %s, which is matched literally. Patterns are always "
+                        "case-sensitive.",
+                        pattern,
+                        pattern[: pattern.index(")") + 1],
+                    )
+                elif pattern == "*":
+                    logger.warning("Entry span name group '*' matches every entry span name.")
+        self._config = replace(self._config, groups=groups)
 
     def _get(self) -> _SpanNameConfig:
         return self._config
 
 
 span_name_settings = SpanNameSettings()
-
-
-def parse_span_name_groups(value: str) -> list[str]:
-    """Parses a comma-separated list of patterns, dropping empty entries."""
-    return [pattern.strip() for pattern in value.split(",") if pattern.strip()]
 
 
 def _name_with_path(span: ReadableSpan) -> str | None:
@@ -113,6 +157,11 @@ def _name_with_path(span: ReadableSpan) -> str | None:
     return f"{name} {path}"
 
 
+def _is_entry_span(span: ReadableSpan) -> bool:
+    parent = span.parent
+    return parent is None or parent.is_remote
+
+
 def _span_name(span: ReadableSpan, config: _SpanNameConfig) -> str | None:
     """Returns the new name of the span, or None if it is unchanged."""
     name = span.name
@@ -122,48 +171,32 @@ def _span_name(span: ReadableSpan, config: _SpanNameConfig) -> str | None:
         if name_with_path is not None:
             name = name_with_path
             changed = True
-    for group in config.groups:
-        if group.matches(name):
-            name = group.name
-            changed = True
-            break
+    if config.groups and _is_entry_span(span):
+        for pattern in config.groups:
+            if wildcard_matches(pattern, name):
+                name = pattern
+                changed = True
+                break
     return name if changed else None
 
 
-def _renamed_span(span: ReadableSpan, name: str) -> ReadableSpan:
-    # A shallow copy keeps everything else about the span, including dropped attribute counts, which are lost
-    # when constructing a ReadableSpan from its public properties.
-    renamed = copy.copy(span)
-    renamed._name = name
-    return renamed
+class SpanNamingSpanProcessor(SpanProcessor):
+    """A SpanProcessor that renames spans according to SpanNameSettings when they end."""
 
-
-class SpanNamingSpanExporter(SpanExporter):
-    """A SpanExporter that renames spans according to SpanNameSettings before delegating."""
-
-    def __init__(self, delegate: SpanExporter, settings: SpanNameSettings | None = None):
-        self._delegate = delegate
+    def __init__(self, settings: SpanNameSettings | None = None):
         self._settings = settings if settings is not None else span_name_settings
+        self._failed_config: _SpanNameConfig | None = None
 
-    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+    def _on_ending(self, span: Span) -> None:
         config = self._settings._get()
         if not config.use_path and not config.groups:
-            return self._delegate.export(spans)
-
-        renamed: list[ReadableSpan] | None = None
-        for i, span in enumerate(spans):
+            return
+        try:
             name = _span_name(span, config)
             if name is not None:
-                if renamed is None:
-                    renamed = list(spans)
-                renamed[i] = _renamed_span(span, name)
-        return self._delegate.export(spans if renamed is None else renamed)
-
-    def shutdown(self) -> None:
-        self._delegate.shutdown()
-
-    def force_flush(self, timeout_millis: int = 30000) -> bool:
-        return self._delegate.force_flush(timeout_millis)
-
-    def __repr__(self) -> str:
-        return f"SpanNamingSpanExporter({self._delegate!r})"
+                span._name = name
+        except Exception:  # pylint: disable=broad-exception-caught
+            # renaming must never fail the application or the export of the span, which keeps its name
+            if config is not self._failed_config:
+                self._failed_config = config
+                logger.exception("Failed to rename span %r", span.name)

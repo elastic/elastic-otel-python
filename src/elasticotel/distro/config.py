@@ -47,13 +47,13 @@ from opentelemetry.sdk.util._configurator import ConfiguratorRulesT
 from opentelemetry.sdk.util.instrumentation import _scope_name_matches_glob
 
 from elasticotel.distro.environment_variables import (
-    ELASTIC_OTEL_SPAN_NAME_GROUPS,
+    ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS,
     ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME,
 )
 from elasticotel.distro.sanitization import _sanitize_headers_env_vars
 from elasticotel.sdk.sampler import DefaultSampler
 from elasticotel.sdk.trace import tracer_configurator
-from elasticotel.sdk.trace.span_name import parse_span_name_groups, span_name_settings
+from elasticotel.sdk.trace.span_name import parse_entry_span_name_groups, span_name_settings
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +71,13 @@ _LOG_LEVELS_MAP: dict[str, int] = {
 DEFAULT_SAMPLING_RATE = 1.0
 DEFAULT_LOGGING_LEVEL = "warn"
 DEFAULT_USE_PATH_AS_SPAN_NAME = "false"
-DEFAULT_SPAN_NAME_GROUPS = ""
+DEFAULT_ENTRY_SPAN_NAME_GROUPS = ""
 
 DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY = "deactivate_instrumentations"
 LOGGING_LEVEL_CONFIG_KEY = "logging_level"
 SAMPLING_RATE_CONFIG_KEY = "sampling_rate"
 USE_PATH_AS_SPAN_NAME_CONFIG_KEY = "use_path_as_span_name"
-SPAN_NAME_GROUPS_CONFIG_KEY = "span_name_groups"
+ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY = "entry_span_name_groups"
 
 _config: Config | None = None
 
@@ -106,6 +106,7 @@ class ConfigItem:
         else:
             value = self._default
         self.value = value
+        self.local_value = value
 
     def update(self, value: str):
         """Update value"""
@@ -132,7 +133,9 @@ class Config:
     use_path_as_span_name = ConfigItem(
         default=DEFAULT_USE_PATH_AS_SPAN_NAME, from_env_var=ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME
     )
-    span_name_groups = ConfigItem(default=DEFAULT_SPAN_NAME_GROUPS, from_env_var=ELASTIC_OTEL_SPAN_NAME_GROUPS)
+    entry_span_name_groups = ConfigItem(
+        default=DEFAULT_ENTRY_SPAN_NAME_GROUPS, from_env_var=ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
+    )
 
     def to_dict(self):
         return {
@@ -140,7 +143,7 @@ class Config:
             SAMPLING_RATE_CONFIG_KEY: self.sampling_rate.value,
             DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY: self.deactivate_instrumentations.value,
             USE_PATH_AS_SPAN_NAME_CONFIG_KEY: self.use_path_as_span_name.value,
-            SPAN_NAME_GROUPS_CONFIG_KEY: self.span_name_groups.value,
+            ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY: self.entry_span_name_groups.value,
         }
 
     def log_env_vars(self):
@@ -206,7 +209,9 @@ class Config:
             use_path = False
         self.use_path_as_span_name.update(value=str(use_path).lower())
         span_name_settings.set_use_path_as_span_name(use_path)
-        span_name_settings.set_span_name_groups(parse_span_name_groups(self.span_name_groups.value))
+        span_name_settings.set_entry_span_name_groups(
+            parse_entry_span_name_groups(self.entry_span_name_groups.value), ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
+        )
 
     def __post_init__(self):
         # we need to initialize each config item when we instantiate the Config and not at declaration time
@@ -214,7 +219,7 @@ class Config:
         self.logging_level.init()
         self.deactivate_instrumentations.init()
         self.use_path_as_span_name.init()
-        self.span_name_groups.init()
+        self.entry_span_name_groups.init()
 
         self._setup_logging()
         self._setup_span_names()
@@ -322,17 +327,26 @@ def _handle_use_path_as_span_name(remote_config) -> ConfigUpdate:
     return ConfigUpdate()
 
 
-def _handle_span_name_groups(remote_config) -> ConfigUpdate:
-    config_span_name_groups = remote_config.get(SPAN_NAME_GROUPS_CONFIG_KEY, DEFAULT_SPAN_NAME_GROUPS)
-    if not isinstance(config_span_name_groups, str):
-        logger.error("Invalid `span_name_groups` from config `%s`", config_span_name_groups)
-        return ConfigUpdate(error_message=f"Invalid span_name_groups {config_span_name_groups}")
+def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
+    config_entry_span_name_groups = remote_config.get(ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY)
+    if config_entry_span_name_groups is not None and not isinstance(config_entry_span_name_groups, str):
+        logger.error("Invalid `entry_span_name_groups` from config `%s`", config_entry_span_name_groups)
+        return ConfigUpdate(error_message=f"Invalid entry_span_name_groups {config_entry_span_name_groups}")
 
-    span_name_settings.set_span_name_groups(parse_span_name_groups(config_span_name_groups))
-    logger.debug('Updated span_name_groups to "%s"', config_span_name_groups)
     _config = _get_config()
+    value = config_entry_span_name_groups or ""
+    patterns = parse_entry_span_name_groups(value)
+    source = "central configuration"
+    if patterns is None:
+        # unlike the other options, a value removed from central configuration falls back to the local value
+        value = _config.entry_span_name_groups.local_value if _config else DEFAULT_ENTRY_SPAN_NAME_GROUPS
+        patterns = parse_entry_span_name_groups(value)
+        source = ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
+
+    span_name_settings.set_entry_span_name_groups(patterns, source)
+    logger.debug('Updated entry_span_name_groups to "%s"', value)
     if _config:
-        _config.span_name_groups.update(value=config_span_name_groups)
+        _config.entry_span_name_groups.update(value=value)
     return ConfigUpdate()
 
 
@@ -380,7 +394,7 @@ class EDOTOpAMPCallbacks(OpAMPCallbacks):
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
 
-                    config_update = _handle_span_name_groups(remote_config)
+                    config_update = _handle_entry_span_name_groups(remote_config)
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
         except (OpAMPRemoteConfigParseException, OpAMPRemoteConfigDecodeException) as exc:
