@@ -27,6 +27,19 @@ To check for security updates, go to [Security announcements for the Elastic sta
 % ### Fixes [edot-python-X.X.X-fixes]
 % *
 
+## 1.19.2 [edot-python-1.19.2-release-notes]
+
+### Features and enhancements [edot-python-1.19.2-features-enhancements]
+
+- Bump OpenTelemetry to 1.45.3/0.66b3 ([#710](https://github.com/elastic/elastic-otel-python/pull/710))
+
+  Upstream changes:
+  * [opentelemetry-python-contrib 1.45.3](https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5423)
+
+### Fixes [edot-python-1.19.2-fixes]
+
+- Prevent warnings about ignored arguments at startup when using declarative configuration ([#708](https://github.com/elastic/elastic-otel-python/pull/708))
+
 ## 1.19.1 [edot-python-1.19.1-release-notes]
 
 ### Fixes [edot-python-1.19.1-fixes]

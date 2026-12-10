@@ -52,16 +52,23 @@ Add this command every time you deploy an updated version of your application. A
 ::::
 
 ::::{step} Configure EDOT Python
-Refer to [Observability quickstart](docs-content://solutions/observability/get-started/opentelemetry/quickstart/index.md) documentation on how to setup your environment.
+Set the following `OTEL_*` environment variables in the environment where your application runs. This is the minimum configuration for zero-code instrumentation:
 
-To configure EDOT Python you need to set a few `OTLP_*` environment variables that are available when running EDOT Python:
+```bash
+export OTEL_SERVICE_NAME="<service-name>"
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=<environment-name>"
+export OTEL_EXPORTER_OTLP_ENDPOINT="<otlp-endpoint-url>"
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=ApiKey <api-key>"
+```
 
-* `OTEL_RESOURCE_ATTRIBUTES`: Use this to add a `service.name` and `deployment.environment.name`. This makes it easier to recognize your application when reviewing data sent to Elastic.
+* `OTEL_SERVICE_NAME`: The name of your service. This makes it easier to recognize your application when reviewing data sent to Elastic. If you also set `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` takes precedence.
+* `OTEL_RESOURCE_ATTRIBUTES`: A comma-separated list of `key=value` resource attributes. Use it to set `deployment.environment.name`, so you can tell data from different environments apart.
+* `OTEL_EXPORTER_OTLP_ENDPOINT`: The full URL of the endpoint that receives your data.
+* `OTEL_EXPORTER_OTLP_HEADERS`: A comma-separated list of `key=value` pairs that EDOT Python adds to the headers of every request. Use it for authentication information.
 
-The following environment variables are not required if you are sending data through a local EDOT Collector but are provided in the Elastic Observability platform onboarding:
+If your application sends data to {{agent}} configured as an OTel Collector on the same host, you can skip `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`. EDOT Python sends data over gRPC to `localhost:4317` by default, so the Collector must listen on that port.
 
-* `OTEL_EXPORTER_OTLP_ENDPOINT`: The full URL of the endpoint where data will be sent.
-* `OTEL_EXPORTER_OTLP_HEADERS`: A comma-separated list of `key=value` pairs that will be added to the headers of every request. This is typically used for authentication information.
+To find the endpoint and API key values for your deployment, refer to the [Observability quickstart](docs-content://solutions/observability/get-started/opentelemetry/quickstart/index.md).
 ::::
 
 ::::{step} Run EDOT Python

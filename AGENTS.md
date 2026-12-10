@@ -12,6 +12,7 @@
 - Generate `dev-requirements.txt` with the baseline Python version supported by the package and pip-tools using the command recorded in its header: `pip-compile --extra=dev --output-file=dev-requirements.txt --strip-extras pyproject.toml`. Use an isolated environment. Preserve the generated dependency annotations and review any transitive or development dependency changes; do not hand-edit the generated pins or broadly upgrade unrelated packages by default.
 - Search tracked files for the previous stable and beta versions to catch missed dependency pins. Review matches individually so historical release notes and unrelated version strings remain intact.
 - Validate the updated dependencies with the test suite (`nox -- --with-integration-tests`) and check that the distro and `operator/requirements.txt` resolve together in a clean environment. Run `git diff --check` and review the diff for consistent pins and unintended dependency changes. Report any checks that could not run.
+- Update version referenced in README.md Configuration chapter
 - A dependency-only bump does not require a distro version change or new release entries.
 
 # Release updates

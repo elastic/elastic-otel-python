@@ -22,11 +22,14 @@ Configure the {{edot}} Python (EDOT Python) to send data to Elastic.
 Configure the OpenTelemetry SDK through the mechanisms [documented on the OpenTelemetry website](https://opentelemetry.io/docs/zero-code/python/configuration/). EDOT Python is typically configured with `OTEL_*` environment variables defined by the OpenTelemetry spec. For example:
 
 ```sh
-export OTEL_RESOURCE_ATTRIBUTES=service.name=<app-name>,deployment.environment.name=<env-name>
+export OTEL_SERVICE_NAME=<app-name>
+export OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=<env-name>
 export OTEL_EXPORTER_OTLP_ENDPOINT=https://my-deployment.ingest.us-west1.gcp.cloud.es.io
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=ApiKey P....l"
 opentelemetry-instrument <command to start your service>
 ```
+
+Use `OTEL_SERVICE_NAME` to set the service name. If `service.name` is also set in `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` takes precedence. For a step-by-step setup, refer to [Set up the EDOT Python agent](/reference/edot-python/setup/index.md).
 
 ## Declarative configuration
 
@@ -140,27 +143,33 @@ opentelemetry-instrument python app.py
 
 The example reads the endpoint and authentication headers from the environment. If no endpoint is set, the exporters use their local collector default. To change the initial sampling ratio, set `OTEL_TRACES_SAMPLER_ARG` to a number between `0.0` and `1.0`. Metric temporality values must be lowercase, for example `delta`.
 
-The file controls SDK construction. Environment settings with declarative equivalents must be represented in the file, for example through `${VAR}` or `${VAR:-default}` references. The example keeps the default gRPC exporters; changing `OTEL_EXPORTER_OTLP_PROTOCOL` alone does not switch these exporters to HTTP. The same applies to selecting a different sampler with `OTEL_TRACES_SAMPLER`: edit the sampler in the file instead.
+The file controls SDK construction. Environment settings with declarative equivalents must be represented in the file, for example through `${VAR}` or `${VAR:-default}` references. The example keeps the default gRPC exporters. To switch to HTTP or select a different sampler, edit the file instead of setting `OTEL_EXPORTER_OTLP_PROTOCOL` or `OTEL_TRACES_SAMPLER`.
 
 ### Rule-based sampling
 
-Use the experimental rule-based sampler to exclude requests based on attributes available when a span starts. For example, the following configuration drops HTTP root spans whose `url.path` is `/rolldice` and samples all other root spans.
+Use the experimental rule-based sampler to exclude spans based on attributes available when a span starts. Both examples drop HTTP server spans for `/rolldice`. The placement of the rule determines whether it also applies to spans with a parent.
 
-In the configuration above, replace `tracer_provider.sampler` with the following sampler block. Keep the existing processors, exporters, and other provider settings:
+Replace `tracer_provider.sampler` in the configuration above with the block from one of the following examples. Keep the existing processors, exporters, and other provider settings.
+
+#### Exclude only root spans
+
+Place the rule under `parent_threshold.root` to drop matching root spans and sample all other root spans. Spans with a valid parent context follow their parent's sampling decision, even when the request path is `/rolldice`.
 
 ```yaml
 tracer_provider:
-  ... # keep existing processors and exporters
+  ... # Keep existing processors and exporters.
   sampler:
     composite/development:
       parent_threshold:
         root:
           rule_based:
             rules:
-              - attribute_patterns:
+              - span_kinds:
+                  - server
+                attribute_patterns:
                   key: url.path
                   included:
-                    - "/rolldice"
+                    - /rolldice
                 sampler:
                   always_off:
               - sampler:
@@ -168,24 +177,80 @@ tracer_provider:
                     ratio: 1.0
 ```
 
-Rules are evaluated in order, and the first matching rule selects the sampler. The first rule uses `always_off` for the matching path. The final rule has no conditions and samples all remaining root spans, including spans without a `url.path` attribute. Patterns are case-sensitive; use `/rolldice/*` to match paths below `/rolldice/`. Refer to the [upstream rule-based sampler configuration reference](https://opentelemetry.io/docs/specs/otel-config/types/#experimentalcomposablerulebasedsampler) for other conditions.
+#### Exclude spans regardless of parent context
 
-This example uses the [stable HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/), including `url.path`. With Flask and its instrumentation installed, opt in to those conventions when starting the application:
+Evaluate the exclusion before `parent_threshold` to drop matching spans even when their parent was sampled. All other spans reach `parent_threshold`, which follows the parent's sampling decision when there is a valid parent context and samples all remaining root spans.
+
+```yaml
+tracer_provider:
+  ... # Keep existing processors and exporters.
+  sampler:
+    composite/development:
+      rule_based:
+        rules:
+          - span_kinds:
+              - server
+            attribute_patterns:
+              key: url.path
+              included:
+                - /rolldice
+            sampler:
+              always_off:
+          - sampler:
+              parent_threshold:
+                root:
+                  probability:
+                    ratio: 1.0
+```
+
+#### Use the rules with your application
+
+Rules are evaluated in order. The first matching rule selects the sampler. Patterns are case-sensitive. Use `/rolldice/*` to match paths below `/rolldice/`. Refer to the [upstream rule-based sampler configuration reference](https://opentelemetry.io/docs/specs/otel-config/types/#experimentalcomposablerulebasedsampler) for other conditions.
+
+Both examples use the [stable HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/), including `url.path`. With Flask and its instrumentation installed, opt in to those conventions when starting the application:
 
 ```sh
 OTEL_SEMCONV_STABILITY_OPT_IN=http OTEL_CONFIG_FILE=edot-python-config.yaml opentelemetry-instrument flask run
 ```
 
-The rules are under `parent_threshold.root`, so they apply only when there is no valid parent span context. Requests with an incoming parent context follow the parent's sampling decision, even when the path matches `/rolldice`. Child spans also follow their parent's sampling decision.
+Sampling runs when the span is created. Rules can only inspect attributes supplied at that point. Attributes added later, such as the HTTP response status code, cannot affect this decision.
 
-Sampling runs when the span is created. Rules can only inspect attributes supplied at that point; attributes added later, such as the HTTP response status code, cannot affect this decision.
+#### Exclude messaging spans by destination
+
+```{applies_to}
+product:
+  edot_python: preview 1.20.0
+```
+
+To drop messaging spans for the `orders` queue or topic, replace `tracer_provider.sampler` with the `sampler` block below. Start copying at `sampler:` and keep the other `tracer_provider` settings. This replaces the `/rolldice` rule from [Exclude spans regardless of parent context](#exclude-spans-regardless-of-parent-context) with a destination rule. The rule runs before `parent_threshold`, so it also drops matching spans that have a sampled parent.
+
+```yaml
+  ... # Keep existing sampler rules.
+  sampler:
+    composite/development:
+      rule_based:
+        rules:
+          - attribute_patterns:
+              key: messaging.destination.name
+              included:
+                - orders
+            sampler:
+              always_off:
+          - sampler:
+              parent_threshold:
+                root:
+                  probability:
+                    ratio: 1.0
+```
+
+Use the destination attribute your instrumentation supplies at span creation. Some instrumentations use `messaging.destination` instead of `messaging.destination.name`. Refer to the [messaging span semantic conventions](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/).
 
 ### Differences from environment-based configuration
 
 This example preserves the settings in the preceding section, with these limitations:
 
 - Cloud detector selection is manual, as earlier on this page.
-- The declarative loader creates the upstream composite sampler instead of EDOT's `DefaultSampler` wrapper. Initial sampling works, but central configuration cannot update the sampling rate.
+- The declarative loader creates the upstream composite sampler instead of the EDOT `DefaultSampler` wrapper. Initial sampling works, but central configuration cannot update the sampling rate.
 - Exporters use the upstream user-agent because declarative construction bypasses EDOT exporter customization.
 - [Span naming](#span-naming) options are not available, from environment variables or central configuration, because declarative construction bypasses the EDOT span processor that applies them.
 
@@ -250,7 +315,7 @@ product:
 
 If the OpAMP Central configuration server requires mutual TLS to encrypt data in transit you need to set the following environment variables:
 
-- `ELASTIC_OTEL_OPAMP_CERTIFICATE`: The path of the trusted certificate, in PEM format, to use when verifying a server’s TLS credentials, this may also be used if the server is using a self-signed certificate.
+- `ELASTIC_OTEL_OPAMP_CERTIFICATE`: The path to a trusted PEM certificate used to verify the server’s TLS credentials. You can also use this setting for a self-signed server certificate.
 - `ELASTIC_OTEL_OPAMP_CLIENT_CERTIFICATE`: Client certificate/chain trust for clients private key path to use in mTLS communication in PEM format.
 - `ELASTIC_OTEL_OPAMP_CLIENT_KEY`: Client private key path to use in mTLS communication in PEM format.
 
@@ -284,7 +349,7 @@ To secure the connection to the OTLP endpoint using TLS, you can configure the f
 
 | Option | Description |
 |---|---|
-| `OTEL_EXPORTER_OTLP_CERTIFICATE` | The path of the trusted certificate, in PEM format, to use when verifying a server’s TLS credentials, this may also be used if the server is using a self-signed certificate. |
+| `OTEL_EXPORTER_OTLP_CERTIFICATE` | The path to a trusted PEM certificate used to verify the server’s TLS credentials. You can also use this setting for a self-signed server certificate. |
 | `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` | Client certificate/chain trust for clients private key path to use in mTLS communication in PEM format. |
 | `OTEL_EXPORTER_OTLP_CLIENT_KEY` | Client private key path to use in mTLS communication in PEM format. |
 

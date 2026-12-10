@@ -1,5 +1,13 @@
 # Elastic Distribution of OpenTelemetry Python Changelog
 
+## v1.19.2
+
+- Bump OpenTelemetry to 1.45.3/0.66b3 (#710)
+
+  Upstream changes:
+  * 1.45.3 -contrib changes: https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5423
+- Prevent warnings about ignored arguments at startup when using declarative configuration (#708)
+
 ## v1.19.1
 
 - Bump `opentelemetry-configuration` to 0.66b2 to match the distribution packages (#693)
