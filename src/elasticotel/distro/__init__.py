@@ -69,6 +69,7 @@ from elasticotel.distro.environment_variables import (
     ELASTIC_OTEL_SYSTEM_METRICS_ENABLED,
 )
 from elasticotel.distro.resource_detectors import get_cloud_resource_detectors
+from elasticotel.sdk.trace.span_name import SpanNamingSpanProcessor
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,9 @@ class ElasticOpenTelemetryConfigurator(_OTelSDKConfigurator):
             sdk_kwargs = dict(kwargs)
             # override GRPC and HTTP user agent headers
             sdk_kwargs["exporter_args_map"] = _sdk_exporter_args_map()
+            # install span naming once, also when its options are off, so central configuration can turn them on
+            # later
+            sdk_kwargs["span_processors"] = [*(kwargs.get("span_processors") or ()), SpanNamingSpanProcessor()]
 
         super()._configure(**sdk_kwargs)
 
