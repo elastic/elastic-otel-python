@@ -514,7 +514,7 @@ EDOT Python can rename spans when they end, for example when instrumentation can
 
 ### Use path as entry span name
 
-HTTP server spans are named `{method} {route}` when the instrumentation provides a route. When it does not, the span name can be only the HTTP method, such as `GET`.
+According to [HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/#name) HTTP server spans are named `{method} {route}` when the instrumentation provides a route. When it does not, the span name can be only the HTTP method, such as `GET`.
 
 Set `ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME` to `true` to name those spans `{method} {path}` instead, for example `GET /users/42/cart`. The path comes from the `url.path` attribute, or from the `http.target` attribute without its query string. Spans with any other name are not modified.
 
