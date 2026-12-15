@@ -72,7 +72,8 @@ ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME = "ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_
 """
 .. envvar:: ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME
 
-Names HTTP server spans that have no route as ``{method} {path}``, using the URL path, instead of only the HTTP method.
+Names HTTP server entry spans that have no route as ``{method} {path}``, using the URL path.
+An entry span has no parent or has a remote parent.
 
 **Default value:** ``false``
 """

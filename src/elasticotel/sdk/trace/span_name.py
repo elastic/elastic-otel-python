@@ -166,17 +166,18 @@ def _span_name(span: ReadableSpan, config: _SpanNameConfig) -> str | None:
     """Returns the new name of the span, or None if it is unchanged."""
     name = span.name
     changed = False
-    if config.use_path:
-        name_with_path = _name_with_path(span)
-        if name_with_path is not None:
-            name = name_with_path
-            changed = True
-    if config.groups and _is_entry_span(span):
-        for pattern in config.groups:
-            if wildcard_matches(pattern, name):
-                name = pattern
+    if _is_entry_span(span):
+        if config.use_path:
+            name_with_path = _name_with_path(span)
+            if name_with_path is not None:
+                name = name_with_path
                 changed = True
-                break
+        if config.groups:
+            for pattern in config.groups:
+                if wildcard_matches(pattern, name):
+                    name = pattern
+                    changed = True
+                    break
     return name if changed else None
 
 

@@ -275,6 +275,17 @@ class TestSpanNamingSpanProcessor(TestCase):
 
         self.assertEqual(self.exported_names(), ["GET", "GET", "GET"])
 
+    def test_use_path_as_entry_span_name_only_entry_spans(self):
+        self.settings.set_use_path_as_entry_span_name(True)
+        attributes = {"http.request.method": "GET", "url.path": "/users/42"}
+
+        with self.tracer.start_as_current_span("parent"):
+            self.span("GET", kind=SpanKind.SERVER, attributes=attributes)
+        self.span("GET", kind=SpanKind.SERVER, attributes=attributes, context=self.remote_parent_context())
+        self.span("GET", kind=SpanKind.SERVER, attributes=attributes)
+
+        self.assertEqual(self.exported_names(), ["GET", "parent", "GET /users/42", "GET /users/42"])
+
     def test_entry_span_name_groups(self):
         self.settings.set_use_path_as_entry_span_name(True)
         self.set_groups(["GET /users/*/cart", "GET /orders/?"])
