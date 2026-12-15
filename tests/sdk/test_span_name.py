@@ -203,16 +203,16 @@ class TestSpanNamingSpanProcessor(TestCase):
 
         self.assertEqual(self.exported_names(), ["GET"])
 
-    def test_use_path_as_span_name(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.server_span("GET", "/users/42/cart")
         self.server_span("HTTP", "/users/42/cart")
 
         self.assertEqual(self.exported_names(), ["GET /users/42/cart", "HTTP /users/42/cart"])
 
-    def test_use_path_as_span_name_method_original(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_method_original(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.span(
             "PURGE",
@@ -226,8 +226,8 @@ class TestSpanNamingSpanProcessor(TestCase):
 
         self.assertEqual(self.exported_names(), ["PURGE /cache"])
 
-    def test_use_path_as_span_name_old_semconv(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_old_semconv(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.old_semconv_server_span("GET", "/users/42/cart?item=1")
         self.old_semconv_server_span("HTTP", "/users/42/cart")
@@ -235,8 +235,8 @@ class TestSpanNamingSpanProcessor(TestCase):
 
         self.assertEqual(self.exported_names(), ["GET /users/42/cart", "HTTP /users/42/cart", "GET /users/42"])
 
-    def test_use_path_as_span_name_dup_semconv(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_dup_semconv(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.span(
             "GET",
@@ -251,24 +251,24 @@ class TestSpanNamingSpanProcessor(TestCase):
 
         self.assertEqual(self.exported_names(), ["GET /users/42"])
 
-    def test_use_path_as_span_name_keeps_route_name(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_keeps_route_name(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.server_span("GET /users/{id}/cart", "/users/42/cart", method="GET")
         self.old_semconv_server_span("GET /users/{id}/cart", "/users/42/cart", method="GET")
 
         self.assertEqual(self.exported_names(), ["GET /users/{id}/cart", "GET /users/{id}/cart"])
 
-    def test_use_path_as_span_name_without_path(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_without_path(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         self.span("GET", kind=SpanKind.SERVER, attributes={"http.request.method": "GET"})
         self.span("GET", kind=SpanKind.SERVER, attributes={"http.request.method": "GET", "url.path": ""})
 
         self.assertEqual(self.exported_names(), ["GET", "GET"])
 
-    def test_use_path_as_span_name_only_server_spans(self):
-        self.settings.set_use_path_as_span_name(True)
+    def test_use_path_as_entry_span_name_only_server_spans(self):
+        self.settings.set_use_path_as_entry_span_name(True)
 
         for kind in (SpanKind.CLIENT, SpanKind.INTERNAL, SpanKind.CONSUMER):
             self.span("GET", kind=kind, attributes={"http.request.method": "GET", "url.path": "/users/42/cart"})
@@ -276,7 +276,7 @@ class TestSpanNamingSpanProcessor(TestCase):
         self.assertEqual(self.exported_names(), ["GET", "GET", "GET"])
 
     def test_entry_span_name_groups(self):
-        self.settings.set_use_path_as_span_name(True)
+        self.settings.set_use_path_as_entry_span_name(True)
         self.set_groups(["GET /users/*/cart", "GET /orders/?"])
 
         self.server_span("GET", "/users/42/cart")
@@ -307,7 +307,7 @@ class TestSpanNamingSpanProcessor(TestCase):
         self.assertEqual(self.exported_names(), ["GET /users/*", "GET *"])
 
     def test_entry_span_name_groups_case_sensitivity(self):
-        self.settings.set_use_path_as_span_name(True)
+        self.settings.set_use_path_as_entry_span_name(True)
         self.set_groups(["GET /Users/*"])
 
         self.server_span("GET", "/Users/42")
@@ -345,16 +345,16 @@ class TestSpanNamingSpanProcessor(TestCase):
         self.assertEqual(self.exported_names(), ["GET /users/42"])
 
     def test_runtime_updates(self):
-        self.settings.set_use_path_as_span_name(True)
+        self.settings.set_use_path_as_entry_span_name(True)
         self.set_groups(["GET /users/*"])
 
-        self.settings.set_use_path_as_span_name(False)
+        self.settings.set_use_path_as_entry_span_name(False)
         self.set_groups(["GET /orders/*"])
         self.server_span("GET", "/users/42")
         self.span("GET /orders/{id}")
         self.assertEqual(self.exported_names(), ["GET", "GET /orders/*"])
 
-        self.settings.set_use_path_as_span_name(True)
+        self.settings.set_use_path_as_entry_span_name(True)
         self.set_groups(None)
         self.server_span("GET", "/users/42")
         self.assertEqual(self.exported_names(), ["GET /users/42"])
@@ -378,7 +378,7 @@ class TestSpanNamingSpanProcessor(TestCase):
         self.assertEqual(self.exported_names(), ["GET /users/*"])
 
     def test_renamed_span_keeps_everything_else(self):
-        self.settings.set_use_path_as_span_name(True)
+        self.settings.set_use_path_as_entry_span_name(True)
 
         with self.tracer.start_as_current_span(
             "GET",

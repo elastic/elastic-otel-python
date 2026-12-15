@@ -334,7 +334,7 @@ You can modify the following settings for EDOT Python through APM Agent Central 
 | Logging level | Configure EDOT Python agent logging level.   | Dynamic | {applies_to}`stack: preview 9.1` <br> {applies_to}`edot_python: preview 1.4.0` |
 | Sampling rate | Configure EDOT Python tracing sampling rate. | Dynamic | {applies_to}`stack: preview 9.2` <br> {applies_to}`edot_python: preview 1.7.0` |
 | Deactivate instrumentations | Configure EDOT Python to deactivate tracers for specific instrumentations, supports globbing. Refer to [EDOT Python Supported technologies](/reference/edot-python/supported-technologies.md) for the names of the tracers. | Dynamic | {applies_to}`stack: preview 9.4` <br> {applies_to}`edot_python: preview 1.12.0` |
-| Use path as span name (`use_path_as_span_name`) | Name HTTP server spans that have no route using the URL path. Refer to [Use path as span name](#use-path-as-span-name). | Dynamic | {applies_to}`edot_python: preview 1.20.0` |
+| Use path as entry span name (`use_path_as_entry_span_name`) | Name HTTP server spans that have no route using the URL path. Refer to [Use path as entry span name](#use-path-as-entry-span-name). | Dynamic | {applies_to}`edot_python: preview 1.20.0` |
 | Entry span name groups (`entry_span_name_groups`) | Rename entry spans that match wildcard patterns. Refer to [Entry span name groups](#entry-span-name-groups). | Dynamic | {applies_to}`edot_python: preview 1.20.0` |
 
 Dynamic settings can be changed without having to restart the application.
@@ -500,7 +500,7 @@ EDOT Python uses different defaults than OpenTelemetry Python for the following 
 | Option(s) | Default | Description |
 |---|---|---|
 | `ELASTIC_OTEL_SYSTEM_METRICS_ENABLED` | `false` | When set to `true`, sends *system namespace* metrics. |
-| `ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME` | `false` | {applies_to}`edot_python: preview 1.20.0` When set to `true`, names HTTP server spans that have no route using the URL path. For details, refer to [Use path as span name](#use-path-as-span-name). |
+| `ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME` | `false` | {applies_to}`edot_python: preview 1.20.0` When set to `true`, names HTTP server spans that have no route using the URL path. For details, refer to [Use path as entry span name](#use-path-as-entry-span-name). |
 | `ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS` | (not set) | {applies_to}`edot_python: preview 1.20.0` Comma-separated list of wildcard patterns. An entry span whose name matches a pattern is renamed to that pattern. For details, refer to [Entry span name groups](#entry-span-name-groups). |
 
 ## Span naming
@@ -512,17 +512,17 @@ product:
 
 EDOT Python can rename spans when they end, for example when instrumentation can't determine a URL route.
 
-### Use path as span name
+### Use path as entry span name
 
 HTTP server spans are named `{method} {route}` when the instrumentation provides a route. When it does not, the span name can be only the HTTP method, such as `GET`.
 
-Set `ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME` to `true` to name those spans `{method} {path}` instead, for example `GET /users/42/cart`. The path comes from the `url.path` attribute, or from the `http.target` attribute without its query string. Spans with any other name are not modified.
+Set `ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME` to `true` to name those spans `{method} {path}` instead, for example `GET /users/42/cart`. The path comes from the `url.path` attribute, or from the `http.target` attribute without its query string. Spans with any other name are not modified.
 
 Because paths often contain identifiers, this can create many distinct span names. Use [entry span name groups](#entry-span-name-groups) to consolidate them.
 
 ### Entry span name groups
 
-Set `ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS` to a comma-separated list of wildcard patterns. When an entry span ends, EDOT Python compares its name with each pattern in order and renames the span to the first pattern that matches. Grouping runs after [use path as span name](#use-path-as-span-name).
+Set `ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS` to a comma-separated list of wildcard patterns. When an entry span ends, EDOT Python compares its name with each pattern in order and renames the span to the first pattern that matches. Grouping runs after [use path as entry span name](#use-path-as-entry-span-name).
 
 An entry span is a span with no parent, or with a parent from another service. Elastic shows entry spans as transactions. Grouping doesn't rename other spans, whatever their kind.
 
@@ -539,7 +539,7 @@ Put more specific patterns first. For example, with `GET /users/*,GET /users/*/c
 
 Grouping changes only the span name. The original name can remain in span attributes, logs, and metrics, so grouping doesn't remove sensitive data.
 
-You can change both options at runtime through [central configuration](#central-configuration-settings). Removing `use_path_as_span_name` from central configuration restores its default value. Removing `entry_span_name_groups` restores the value of `ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS`. To turn off grouping centrally when the environment variable is set, set `entry_span_name_groups` to `,`.
+You can change both options at runtime through [central configuration](#central-configuration-settings). Removing `use_path_as_entry_span_name` from central configuration restores its default value. Removing `entry_span_name_groups` restores the value of `ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS`. To turn off grouping centrally when the environment variable is set, set `entry_span_name_groups` to `,`.
 
 Neither option is available with [declarative configuration](#declarative-configuration).
 

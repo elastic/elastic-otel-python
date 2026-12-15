@@ -48,7 +48,7 @@ from opentelemetry.sdk.util.instrumentation import _scope_name_matches_glob
 
 from elasticotel.distro.environment_variables import (
     ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS,
-    ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME,
+    ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME,
 )
 from elasticotel.distro.sanitization import _sanitize_headers_env_vars
 from elasticotel.sdk.sampler import DefaultSampler
@@ -70,13 +70,13 @@ _LOG_LEVELS_MAP: dict[str, int] = {
 
 DEFAULT_SAMPLING_RATE = 1.0
 DEFAULT_LOGGING_LEVEL = "warn"
-DEFAULT_USE_PATH_AS_SPAN_NAME = "false"
+DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME = "false"
 DEFAULT_ENTRY_SPAN_NAME_GROUPS = ""
 
 DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY = "deactivate_instrumentations"
 LOGGING_LEVEL_CONFIG_KEY = "logging_level"
 SAMPLING_RATE_CONFIG_KEY = "sampling_rate"
-USE_PATH_AS_SPAN_NAME_CONFIG_KEY = "use_path_as_span_name"
+USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY = "use_path_as_entry_span_name"
 ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY = "entry_span_name_groups"
 
 _config: Config | None = None
@@ -130,8 +130,8 @@ class Config:
     # currently the sdk does not handle OTEL_LOG_LEVEL, so we use handle it on our own
     logging_level = ConfigItem(default=DEFAULT_LOGGING_LEVEL, from_env_var=OTEL_LOG_LEVEL)
     deactivate_instrumentations = ConfigItem(default="")
-    use_path_as_span_name = ConfigItem(
-        default=DEFAULT_USE_PATH_AS_SPAN_NAME, from_env_var=ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME
+    use_path_as_entry_span_name = ConfigItem(
+        default=DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME, from_env_var=ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME
     )
     entry_span_name_groups = ConfigItem(
         default=DEFAULT_ENTRY_SPAN_NAME_GROUPS, from_env_var=ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
@@ -142,7 +142,7 @@ class Config:
             LOGGING_LEVEL_CONFIG_KEY: self.logging_level.value,
             SAMPLING_RATE_CONFIG_KEY: self.sampling_rate.value,
             DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY: self.deactivate_instrumentations.value,
-            USE_PATH_AS_SPAN_NAME_CONFIG_KEY: self.use_path_as_span_name.value,
+            USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY: self.use_path_as_entry_span_name.value,
             ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY: self.entry_span_name_groups.value,
         }
 
@@ -198,17 +198,17 @@ class Config:
             logger.setLevel(logging_level)
 
     def _setup_span_names(self):
-        use_path = _parse_bool(self.use_path_as_span_name.value)
+        use_path = _parse_bool(self.use_path_as_entry_span_name.value)
         if use_path is None:
             logger.warning(
                 "Invalid value for %s: %s, using %s",
-                ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME,
-                self.use_path_as_span_name.value,
-                DEFAULT_USE_PATH_AS_SPAN_NAME,
+                ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME,
+                self.use_path_as_entry_span_name.value,
+                DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME,
             )
             use_path = False
-        self.use_path_as_span_name.update(value=str(use_path).lower())
-        span_name_settings.set_use_path_as_span_name(use_path)
+        self.use_path_as_entry_span_name.update(value=str(use_path).lower())
+        span_name_settings.set_use_path_as_entry_span_name(use_path)
         span_name_settings.set_entry_span_name_groups(
             parse_entry_span_name_groups(self.entry_span_name_groups.value), ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
         )
@@ -218,7 +218,7 @@ class Config:
         self.sampling_rate.init()
         self.logging_level.init()
         self.deactivate_instrumentations.init()
-        self.use_path_as_span_name.init()
+        self.use_path_as_entry_span_name.init()
         self.entry_span_name_groups.init()
 
         self._setup_logging()
@@ -311,19 +311,19 @@ def _handle_deactivate_instrumentations(remote_config) -> ConfigUpdate:
     return ConfigUpdate()
 
 
-def _handle_use_path_as_span_name(remote_config) -> ConfigUpdate:
+def _handle_use_path_as_entry_span_name(remote_config) -> ConfigUpdate:
     # when config option has default value you don't get it so need to handle the default
-    config_use_path = remote_config.get(USE_PATH_AS_SPAN_NAME_CONFIG_KEY, DEFAULT_USE_PATH_AS_SPAN_NAME)
+    config_use_path = remote_config.get(USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY, DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME)
     use_path = _parse_bool(config_use_path)
     if use_path is None:
-        logger.error("Invalid `use_path_as_span_name` from config `%s`", config_use_path)
-        return ConfigUpdate(error_message=f"Invalid use_path_as_span_name {config_use_path}")
+        logger.error("Invalid `%s` from config `%s`", USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY, config_use_path)
+        return ConfigUpdate(error_message=f"Invalid {USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY} {config_use_path}")
 
-    span_name_settings.set_use_path_as_span_name(use_path)
-    logger.debug("Updated use_path_as_span_name to %s", use_path)
+    span_name_settings.set_use_path_as_entry_span_name(use_path)
+    logger.debug("Updated %s to %s", USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY, use_path)
     _config = _get_config()
     if _config:
-        _config.use_path_as_span_name.update(value=str(use_path).lower())
+        _config.use_path_as_entry_span_name.update(value=str(use_path).lower())
     return ConfigUpdate()
 
 
@@ -390,7 +390,7 @@ class EDOTOpAMPCallbacks(OpAMPCallbacks):
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
 
-                    config_update = _handle_use_path_as_span_name(remote_config)
+                    config_update = _handle_use_path_as_entry_span_name(remote_config)
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
 

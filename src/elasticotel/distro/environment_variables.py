@@ -68,9 +68,9 @@ Client private key path to use in mTLS communication in PEM format.
 **Default value:** ``not set``
 """
 
-ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME = "ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME"
+ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME = "ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME"
 """
-.. envvar:: ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME
+.. envvar:: ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME
 
 Names HTTP server spans that have no route as ``{method} {path}``, using the URL path, instead of only the HTTP method.
 

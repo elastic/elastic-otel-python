@@ -17,7 +17,7 @@
 """Renaming of spans when they end.
 
 Supports:
-- ``ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME`` / ``use_path_as_span_name``
+- ``ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME`` / ``use_path_as_entry_span_name``
 - ``ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS`` / ``entry_span_name_groups``
 """
 
@@ -107,7 +107,7 @@ class SpanNameSettings:
         self._config = _SpanNameConfig()
         self._groups_source: str | None = None
 
-    def set_use_path_as_span_name(self, use_path: bool):
+    def set_use_path_as_entry_span_name(self, use_path: bool):
         self._config = replace(self._config, use_path=use_path)
 
     def set_entry_span_name_groups(self, patterns: Sequence[str] | None, source: str):

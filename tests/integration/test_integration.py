@@ -441,7 +441,7 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         # attributes set at span start are kept by the default sampler
         self.assertEqual([span["attributes"].get("http.method") for span in telemetry["traces"]], ["GET", "GET", "GET"])
 
-    def test_use_path_as_span_name(self):
+    def test_use_path_as_entry_span_name(self):
         def test_script():
             from opentelemetry import trace
 
@@ -450,7 +450,7 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
                 "GET", kind=trace.SpanKind.SERVER, attributes={"http.method": "GET", "http.target": "/users/42?id=1"}
             ).end()
 
-        env = {"ELASTIC_OTEL_USE_PATH_AS_SPAN_NAME": "true"}
+        env = {"ELASTIC_OTEL_USE_PATH_AS_ENTRY_SPAN_NAME": "true"}
         _, _, _ = self.run_script(test_script, environment_variables=env, wrapper_script="opentelemetry-instrument")
 
         telemetry = self.get_telemetry()
