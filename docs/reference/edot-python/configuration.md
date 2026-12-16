@@ -71,19 +71,20 @@ resource:
       - service_instance: {}
       - containerid: {}
 
-      # EDOT's cloud-detector list when none of its environment checks match.
-      # YAML cannot select detectors conditionally. Replace these six entries
-      # with the appropriate list for your environment (first match wins):
-      # AWS_LAMBDA_FUNCTION_NAME set: aws_lambda
-      # FUNCTIONS_WORKER_RUNTIME set: azure_functions
-      # K_CONFIGURATION set: gcp_resource_detector
-      # KUBERNETES_SERVICE_HOST set: gcp_resource_detector, aws_eks
-      - gcp_resource_detector: {}
+      # YAML cannot select detectors conditionally. Replace the following cloud
+      # resource detectors entries with the appropriate list for your environment.
+      # AWS
       - aws_ec2: {}
       - aws_ecs: {}
+      - aws_eks: {}
       - aws_elastic_beanstalk: {}
+      - aws_lambda: {}
+      # Azure
       - azure_app_service: {}
+      - azure_functions: {}
       - azure_vm: {}
+      # Google cloud
+      - gcp_resource_detector: {}
 
       # Keep last: applies OTEL_RESOURCE_ATTRIBUTES and then OTEL_SERVICE_NAME,
       # preserving EDOT's environment-variable precedence over detection.
