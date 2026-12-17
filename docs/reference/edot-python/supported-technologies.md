@@ -51,6 +51,7 @@ The following Python versions are supported:
  * 3.12
  * 3.13
  * 3.14 {applies_to}`edot_python: ga 1.12.0`
+ * 3.15 {applies_to}`edot_python: ga 1.20.0`
 
 This follows the [OpenTelemetry Python Version Support](https://github.com/open-telemetry/opentelemetry-python/?tab=readme-ov-file#python-version-support).
 
@@ -61,7 +62,7 @@ Instrumentations are not installed by default. Use the [edot-bootstrap](/referen
 | Name | Packages instrumented | Semantic conventions status | Tracer name |
 |---|---|---|---|
 | [elastic-opentelemetry-instrumentation-openai](https://github.com/elastic/elastic-otel-python-instrumentations/blob/main/instrumentation/elastic-opentelemetry-instrumentation-openai) | `openai >= 1.2.0` | development | `opentelemetry.instrumentation.openai` |
-| [opentelemetry-instrumentation-aio-pika](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aio-pika) | `aio_pika >= 7.2.0, < 10.0.0` | development | `opentelemetry.instrumentation.aio_pika` |
+| [opentelemetry-instrumentation-aio-pika](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aio-pika) | `aio_pika >= 7.2.0, < 11.0.0` | development | `opentelemetry.instrumentation.aio_pika` |
 | [opentelemetry-instrumentation-aiohttp-client](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aiohttp-client) | `aiohttp ~= 3.0` | migration | `opentelemetry.instrumentation.aiohttp_client` |
 | [opentelemetry-instrumentation-aiohttp-server](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aiohttp-server) | `aiohttp ~= 3.0` | migration | `opentelemetry.instrumentation.aiohttp_server` |
 | [opentelemetry-instrumentation-aiokafka](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aiokafka) | `aiokafka >= 0.8, < 1.0` | development | `opentelemetry.instrumentation.aiokafka` |
@@ -86,9 +87,9 @@ Instrumentations are not installed by default. Use the [edot-bootstrap](/referen
 | [opentelemetry-instrumentation-grpc](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-grpc) | `grpcio >= 1.42.0` | development | `opentelemetry.instrumentation.grpc` |
 | [opentelemetry-instrumentation-httpx](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-httpx) | `httpx >= 0.18.0,httpx2 >= 2.0.0` | migration | `opentelemetry.instrumentation.httpx` |
 | [opentelemetry-instrumentation-jinja2](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-jinja2) | `jinja2 >= 2.7, < 4.0` | development | `opentelemetry.instrumentation.jinja2` |
-| [opentelemetry-instrumentation-kafka-python](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-kafka-python) | `kafka-python >= 2.0, < 3.0`,`kafka-python-ng >= 2.0, < 3.0` | development | `opentelemetry.instrumentation.kafka` |
+| [opentelemetry-instrumentation-kafka-python](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-kafka-python) | `kafka-python >= 2.0, < 4.0` | development | `opentelemetry.instrumentation.kafka` |
 | [opentelemetry-instrumentation-logging](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-logging) | `logging` | development | |
-| [opentelemetry-instrumentation-mysql](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-mysql) | `mysql-connector-python >= 8.0, < 10.0` | migration | `opentelemetry.instrumentation.mysql` |
+| [opentelemetry-instrumentation-mysql](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-mysql) | `mysql-connector-python >= 8.0` | migration | `opentelemetry.instrumentation.mysql` |
 | [opentelemetry-instrumentation-mysqlclient](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-mysqlclient) | `mysqlclient < 3` | migration | `opentelemetry.instrumentation.mysqlclient` |
 | [opentelemetry-instrumentation-pika](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-pika) | `pika >= 0.12.0` | development | `opentelemetry.instrumentation.pika.pika_instrumentor` |
 | [opentelemetry-instrumentation-psycopg](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-psycopg) | `psycopg >= 3.1.0` | migration | `opentelemetry.instrumentation.psycopg` |
@@ -101,14 +102,14 @@ Instrumentations are not installed by default. Use the [edot-bootstrap](/referen
 | [opentelemetry-instrumentation-redis](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-redis) | `redis >= 2.6` | migration | `opentelemetry.instrumentation.redis` |
 | [opentelemetry-instrumentation-remoulade](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-remoulade) | `remoulade >= 0.50` | development | `opentelemetry.instrumentation.remoulade` |
 | [opentelemetry-instrumentation-requests](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-requests) | `requests ~= 2.0` | migration | `opentelemetry.instrumentation.requests` |
-| [opentelemetry-instrumentation-sqlalchemy](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-sqlalchemy) | `sqlalchemy >= 1.0.0, < 2.1.0` | migration | `opentelemetry.instrumentation.sqlalchemy` |
+| [opentelemetry-instrumentation-sqlalchemy](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-sqlalchemy) | `sqlalchemy >= 1.4.3, < 2.2.0` | migration | `opentelemetry.instrumentation.sqlalchemy` |
 | [opentelemetry-instrumentation-sqlite3](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-sqlite3) | `sqlite3` | migration | `opentelemetry.instrumentation.sqlite3` |
 | [opentelemetry-instrumentation-starlette](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-starlette) | `starlette >= 0.13` | development | `opentelemetry.instrumentation.starlette` |
 | [opentelemetry-instrumentation-structlog](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-structlog) | `structlog >= 21.1` | development | |
 | [opentelemetry-instrumentation-system-metrics](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-system-metrics) | `psutil >= 5` | development | |
 | [opentelemetry-instrumentation-threading](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-threading) | `threading` | development | |
 | [opentelemetry-instrumentation-tornado](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-tornado) | `tornado >= 5.1.1` | migration | `opentelemetry.instrumentation.tornado` |
-| [opentelemetry-instrumentation-tortoiseorm](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-tortoiseorm) | `tortoise-orm >= 0.17.0` | migration | `opentelemetry.instrumentation.tortoiseorm` |
+| [opentelemetry-instrumentation-tortoiseorm](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-tortoiseorm) | `tortoise-orm >= 0.17.0`, `pydantic >= 1.10.2` | migration | `opentelemetry.instrumentation.tortoiseorm` |
 | [opentelemetry-instrumentation-urllib](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-urllib) | `urllib` | migration | `opentelemetry.instrumentation.urllib` |
 | [opentelemetry-instrumentation-urllib3](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-urllib3) | `urllib3 >= 1.0.0, < 3.0.0` | migration | `opentelemetry.instrumentation.urllib3` |
 | [opentelemetry-instrumentation-vertexai](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation-genai/opentelemetry-instrumentation-vertexai) | `google-cloud-aiplatform >= 1.64` | development | `opentelemetry.instrumentation.vertexai` |
@@ -117,8 +118,8 @@ Instrumentations are not installed by default. Use the [edot-bootstrap](/referen
 The semantic conventions status tracks the stabilization of the semantic conventions used in the instrumentation:
 
 - Stable means they are stable and are not expected to change.
-- Development means they are not stable yet and they may change in the future.
-- Migration means there may be configuration knobs to switch between different semantic conventions.
+- Development means they are not stable yet and they might change in the future.
+- Migration means there might be configuration knobs to switch between different semantic conventions.
 
 ### Native Elasticsearch instrumentation
 
