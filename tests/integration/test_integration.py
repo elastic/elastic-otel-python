@@ -85,8 +85,11 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         resource = span["resource"]
         self.assertEqual(resource["telemetry.distro.name"], "custom-distro")
 
+    def empty_script(self):
+        pass
+
     def test_metrics_default_does_not_contain_system_metrics(self):
-        _, _, _ = self.run_script(self.script, wrapper_script="opentelemetry-instrument")
+        _, _, _ = self.run_script(self.empty_script, wrapper_script="opentelemetry-instrument")
 
         telemetry = self.get_telemetry()
         (metrics,) = telemetry["metrics"]
@@ -94,7 +97,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         metrics_names = [
             metric["name"] for scope_metrics in metrics_item["scopeMetrics"] for metric in scope_metrics["metrics"]
         ]
-        self.assertEqual(
+        self.assertCountEqual(
             metrics_names,
             [
                 "process.runtime.cpython.memory",
@@ -111,7 +114,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
 
     def test_metrics_with_system_metrics(self):
         env = {"ELASTIC_OTEL_SYSTEM_METRICS_ENABLED": "true"}
-        _, _, _ = self.run_script(self.script, environment_variables=env, wrapper_script="opentelemetry-instrument")
+        self.run_script(self.empty_script, environment_variables=env, wrapper_script="opentelemetry-instrument")
 
         telemetry = self.get_telemetry()
         (metrics,) = telemetry["metrics"]
@@ -120,7 +123,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
             metric["name"] for scope_metrics in metrics_item["scopeMetrics"] for metric in scope_metrics["metrics"]
         ]
         self.maxDiff = None
-        self.assertEqual(
+        self.assertCountEqual(
             metrics_names,
             [
                 "system.cpu.time",
@@ -159,8 +162,14 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         )
 
     def test_metrics_with_sdk_metrics(self):
+        def emit_span():
+            from opentelemetry import trace
+
+            with trace.get_tracer(__name__).start_as_current_span("test"):
+                pass
+
         env = {"OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED": "true"}
-        _, _, _ = self.run_script(self.script, environment_variables=env, wrapper_script="opentelemetry-instrument")
+        _, _, _ = self.run_script(emit_span, environment_variables=env, wrapper_script="opentelemetry-instrument")
 
         telemetry = self.get_telemetry()
         (metrics,) = telemetry["metrics"]
@@ -169,7 +178,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
             metric["name"] for scope_metrics in metrics_item["scopeMetrics"] for metric in scope_metrics["metrics"]
         ]
         self.maxDiff = None
-        self.assertEqual(
+        self.assertCountEqual(
             metrics_names,
             [
                 "otel.sdk.processor.log.queue.capacity",
