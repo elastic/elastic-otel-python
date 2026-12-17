@@ -193,7 +193,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         def test_script():
             import sqlite3
 
-            from opentelemetry._logs import LogRecord, get_logger
+            from opentelemetry.logs import LogRecord, get_logger
 
             connection = sqlite3.connect(":memory:")
             cursor = connection.cursor()
@@ -223,7 +223,7 @@ class GRPCIntegrationTestCase(ElasticIntegrationGRPCTestCase):
 
     def test_opamp_client_requests_are_not_instrumented(self):
         def test_script():
-            from opentelemetry._logs import LogRecord, get_logger
+            from opentelemetry.logs import LogRecord, get_logger
 
             log_record = LogRecord(body={"key": "value"})
             logger = get_logger(__name__)
@@ -261,7 +261,7 @@ class HTTPIntegrationTestCase(ElasticIntegrationHTTPTestCase):
         def test_script():
             import sqlite3
 
-            from opentelemetry._logs import LogRecord, get_logger
+            from opentelemetry.logs import LogRecord, get_logger
 
             connection = sqlite3.connect(":memory:")
             cursor = connection.cursor()
@@ -293,7 +293,7 @@ class HTTPIntegrationTestCase(ElasticIntegrationHTTPTestCase):
         def test_script():
             import sqlite3
 
-            from opentelemetry._logs import LogRecord, get_logger
+            from opentelemetry.logs import LogRecord, get_logger
 
             connection = sqlite3.connect(":memory:")
             cursor = connection.cursor()
@@ -333,7 +333,7 @@ class HTTPIntegrationTestCase(ElasticIntegrationHTTPTestCase):
         def test_script():
             import sqlite3
 
-            from opentelemetry._logs import LogRecord, get_logger
+            from opentelemetry.logs import LogRecord, get_logger
 
             connection = sqlite3.connect(":memory:")
             cursor = connection.cursor()

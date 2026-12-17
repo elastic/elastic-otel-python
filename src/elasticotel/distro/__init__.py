@@ -29,7 +29,7 @@ from opentelemetry.environment_variables import (
     OTEL_TRACES_EXPORTER,
 )
 from opentelemetry.exporter.otlp.proto.http import _OTLP_HTTP_HEADERS
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter as HTTPOTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter as HTTPOTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter as HTTPOTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter as HTTPOTLPSpanExporter
 from opentelemetry.instrumentation.distro import BaseDistro
@@ -103,7 +103,7 @@ def _sdk_exporter_args_map():
     # http/protobuf so we don't want to fail if we can't import the grpc exporters.
     try:
         from opentelemetry.exporter.otlp.proto.grpc import _USER_AGENT_HEADER_VALUE
-        from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GRPCOTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.grpc.log_exporter import OTLPLogExporter as GRPCOTLPLogExporter
         from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import (
             OTLPMetricExporter as GRPCOTLPMetricExporter,
         )

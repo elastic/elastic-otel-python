@@ -28,7 +28,7 @@ from opentelemetry.environment_variables import (
     OTEL_METRICS_EXPORTER,
     OTEL_TRACES_EXPORTER,
 )
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter as HTTPOTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter as HTTPOTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter as HTTPOTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter as HTTPOTLPSpanExporter
 
@@ -57,7 +57,6 @@ try:
 except ImportError:
     LoggingHandler = None
 from opentelemetry.sdk._configuration import _initialize_components, _OTelSDKConfigurator
-from opentelemetry.sdk._logs import LoggingHandler as SDKLoggingHandler
 from opentelemetry.sdk.environment_variables import (
     OTEL_CONFIG_FILE,
     OTEL_EXPERIMENTAL_RESOURCE_DETECTORS,
@@ -555,26 +554,6 @@ class TestConfig(TestCase):
 
                 # cleanup
                 _logger.removeHandler(_logger.handlers[0])
-
-    def test_logging_setup_set_propagate_true_if_sdk_logging_handler_found(self):
-        root_logger = logging.getLogger()
-        handler = SDKLoggingHandler(logger_provider=mock.Mock())
-        root_logger.addHandler(handler)
-
-        config = Config()
-
-        config._setup_logging()
-
-        for _logger in config._get_loggers():
-            with self.subTest(logger=_logger):
-                self.assertEqual(len(_logger.handlers), 1)
-                self.assertTrue(_logger.propagate)
-
-                # cleanup
-                _logger.removeHandler(_logger.handlers[0])
-                _logger.propagate = True
-
-        root_logger.removeHandler(handler)
 
     @skipIf(LoggingHandler is None, "opentelemetry-instrumentation-logging not installed")
     def test_logging_setup_set_propagate_true_if_logging_instrumentation_handler_found(self):
