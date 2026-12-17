@@ -394,8 +394,8 @@ class TestSpanNamingSpanProcessor(TestCase):
         with self.tracer.start_as_current_span(
             "GET",
             kind=SpanKind.SERVER,
-            # max_span_attributes is 4, the oldest attribute is dropped
-            attributes={"dropped": 0, "http.request.method": "GET", "url.path": "/users/42", "a": 1, "b": 2},
+            # max_span_attributes is 4, the newest attribute is dropped
+            attributes={"http.request.method": "GET", "url.path": "/users/42", "a": 0, "b": 1, "dropped": 2},
         ) as span:
             span.add_event("event")
 
@@ -408,7 +408,7 @@ class TestSpanNamingSpanProcessor(TestCase):
         self.assertEqual(exported.instrumentation_scope.name, "test")
         self.assertEqual(len(exported.events), 1)
         self.assertEqual(
-            dict(exported.attributes), {"http.request.method": "GET", "url.path": "/users/42", "a": 1, "b": 2}
+            dict(exported.attributes), {"http.request.method": "GET", "url.path": "/users/42", "a": 0, "b": 1}
         )
         self.assertEqual(exported.dropped_attributes, 1)
 
