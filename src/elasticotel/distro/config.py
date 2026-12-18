@@ -40,7 +40,6 @@ except ImportError:
         pass
 
 
-from opentelemetry.sdk._logs import LoggingHandler as SDKLoggingHandler
 from opentelemetry.sdk.environment_variables import OTEL_LOG_LEVEL, OTEL_TRACES_SAMPLER_ARG
 from opentelemetry.sdk.trace import _TracerConfig
 from opentelemetry.sdk.util._configurator import ConfiguratorRulesT
@@ -170,10 +169,7 @@ class Config:
                 _logger.propagate = any(
                     isinstance(
                         _handler,
-                        (
-                            LoggingHandler,
-                            SDKLoggingHandler,
-                        ),
+                        LoggingHandler,
                     )
                     for _handler in logging.root.handlers
                 )
