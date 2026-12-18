@@ -335,8 +335,8 @@ You can modify the following settings for EDOT Python through APM Agent Central 
 | Logging level | Configure EDOT Python agent logging level.   | Dynamic | {applies_to}`stack: preview 9.1` <br> {applies_to}`edot_python: preview 1.4.0` |
 | Sampling rate | Configure EDOT Python tracing sampling rate. | Dynamic | {applies_to}`stack: preview 9.2` <br> {applies_to}`edot_python: preview 1.7.0` |
 | Deactivate instrumentations | Configure EDOT Python to deactivate tracers for specific instrumentations, supports globbing. Refer to [EDOT Python Supported technologies](/reference/edot-python/supported-technologies.md) for the names of the tracers. | Dynamic | {applies_to}`stack: preview 9.4` <br> {applies_to}`edot_python: preview 1.12.0` |
-| Use path as entry span name (`use_path_as_entry_span_name`) | Name HTTP server entry spans that have no route using the URL path. Refer to [Use path as entry span name](#use-path-as-entry-span-name). | Dynamic | {applies_to}`stack: preview 9.8` <br> {applies_to}`edot_python: preview 1.20.0` |
-| Entry span name groups (`entry_span_name_groups`) | Rename entry spans that match wildcard patterns. Refer to [Entry span name groups](#entry-span-name-groups). | Dynamic | {applies_to}`stack: preview 9.8` <br> {applies_to}`edot_python: preview 1.20.0` |
+| Use path as entry span name (`use_path_as_entry_span_name`) | Name HTTP server entry spans that have no route using the URL path. Refer to [Use path as entry span name](#use-path-as-entry-span-name). | Dynamic | {applies_to}`stack: preview 9.7` <br> {applies_to}`edot_python: preview 1.20.0` |
+| Entry span name groups (`entry_span_name_groups`) | Rename entry spans that match wildcard patterns. Refer to [Entry span name groups](#entry-span-name-groups). | Dynamic | {applies_to}`stack: preview 9.7` <br> {applies_to}`edot_python: preview 1.20.0` |
 
 Dynamic settings can be changed without having to restart the application.
 
