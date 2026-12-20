@@ -10,7 +10,7 @@ opentelemetry-instrumentation-aiohttp-client==0.66b3
 opentelemetry-instrumentation-aiohttp-server==0.66b3
 opentelemetry-instrumentation-aiokafka==0.66b3
 opentelemetry-instrumentation-aiopg==0.66b3
-opentelemetry-instrumentation-asgi==0.66b3
+opentelemetry-instrumentation-asgi==0.67b2
 opentelemetry-instrumentation-asyncclick==0.66b3
 opentelemetry-instrumentation-asyncio==0.66b3
 opentelemetry-instrumentation-asyncpg==0.66b3
