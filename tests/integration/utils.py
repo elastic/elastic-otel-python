@@ -16,18 +16,20 @@
 
 import base64
 import inspect
+import logging
 import os
 import random
 import subprocess
 import tempfile
 import unittest
 from collections.abc import Callable, Mapping
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import leb128
 from opentelemetry.util._importlib_metadata import version
 from oteltest import private as ot
+
+logger = logging.getLogger(__name__)
 
 OTEL_VERSION = version("opentelemetry-api")
 OTEL_INSTRUMENTATION_VERSION = version("opentelemetry-instrumentation")
@@ -79,7 +81,7 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         venv_parent = tempfile.mkdtemp()
-        cls.script_venv = ot.Venv(str(Path(venv_parent) / cls.__name__))
+        cls.script_venv = ot.Venv(str(Path(venv_parent) / cls.__name__), logger)
         cls.script_venv.create()
 
         pip_path = cls.script_venv.path_to_executable("pip")
@@ -98,7 +100,7 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
 
     def setUp(self):
         self.handler = ot.AccumulatingHandler()
-        self.sink = ot.GrpcSink(self.handler)
+        self.sink = ot.GrpcSink(self.handler, logger)
         self.sink.start()
 
     def tearDown(self):
@@ -279,41 +281,6 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
                 )
 
 
-class HttpSink(ot.HttpSink):
-    """Backport of teardown fixes, drop if we ever rebase on top of oteltest 0.37.0+"""
-
-    # This code is copyright Pablo Collins under Apache-2.0
-
-    def __init__(self, listener, port=4318, daemon=True):
-        self.httpd = None
-        super().__init__(listener, port, daemon)
-
-    def run_server(self):
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(this):
-                # /v1/traces
-                content_length = int(this.headers["Content-Length"])
-                post_data = this.rfile.read(content_length)
-
-                otlp_handler_func = self.handlers.get(this.path)
-                if otlp_handler_func:
-                    otlp_handler_func(post_data, {k: v for k, v in this.headers.items()})
-
-                this.send_response(200)
-                this.send_header("Content-type", "text/html")
-                this.end_headers()
-
-                this.wfile.write(b"OK")
-
-        self.httpd = HTTPServer(("", self.port), Handler)
-        self.httpd.serve_forever()
-
-    def stop(self):
-        if self.httpd:
-            self.httpd.shutdown()
-        super().stop()
-
-
 class ElasticIntegrationHTTPTestCase(ElasticIntegrationGRPCTestCase):
     """This is an experimental reimplementation of OtelTest using unittest
 
@@ -357,7 +324,7 @@ class ElasticIntegrationHTTPTestCase(ElasticIntegrationGRPCTestCase):
         self.handler = ot.AccumulatingHandler()
         # pick a new port each time because otherwise the next test will fail to bind to the same port, even with SO_REUSEPORT :(
         port = self.set_http_port()
-        self.sink = HttpSink(self.handler, port=port)
+        self.sink = ot.HttpSink(self.handler, logger, port=port)
         self.sink.start()
 
     def run_script(
