@@ -15,11 +15,14 @@
 # limitations under the License.
 
 import os.path
+import sys
+from pathlib import Path
 
 import pytest
 from opentelemetry.resource.detector.containerid import (
     ContainerResourceDetector,
 )
+from oteltest.telemetry import stack_traces
 
 from elasticotel.distro import version
 
@@ -464,3 +467,74 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
 
         telemetry = self.get_telemetry()
         self.assertEqual([span["name"] for span in telemetry["traces"]], ["GET /users/42"])
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not hasattr(sys, "monitoring"), reason="Requires sys.monitoring")
+class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
+    @classmethod
+    def requirements(cls):
+        return [f"{ROOT_DIR}[config]"]
+
+    def run_with_config(self, script):
+        fixtures = Path(__file__).parent / "fixtures"
+        _, stderr, returncode = self.run_script(
+            script,
+            environment_variables={
+                "PYTHONPATH": str(fixtures),
+                "OTEL_CONFIG_FILE": str(fixtures / "dynamic_instrumentation.yaml"),
+                "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "dynamic_instrumentation",
+            },
+            wrapper_script="opentelemetry-instrument",
+        )
+        self.assertEqual(returncode, 0, stderr)
+        self.assertNotIn("Attempting to instrument while already instrumented", stderr)
+        return stack_traces(self.handler.telemetry), stderr
+
+    def test_wildcard_methods_export_one_child_per_call_after_invalid_target(self):
+        def test_script():
+            from opentelemetry import trace
+            from orders import OrderService
+
+            with trace.get_tracer(__name__).start_as_current_span("parent"):
+                service = OrderService()
+                service.checkout_total(3, 1999)
+                service.checkout_status("private")
+                service.cancel("private")
+
+        spans, stderr = self.run_with_config(test_script)
+        self.assertIn("orders:missing", stderr)
+        total = "orders:OrderService.checkout_total"
+        status = "orders:OrderService.checkout_status"
+        self.assertCountEqual([span.name for span in spans], ["parent", total, status])
+        by_name = {span.name: span for span in spans}
+        parent = by_name["parent"]
+        for child in (by_name[total], by_name[status]):
+            self.assertEqual(child.kind, child.SPAN_KIND_INTERNAL)
+            self.assertEqual(child.trace_id, parent.trace_id)
+            self.assertEqual(child.parent_span_id, parent.span_id)
+
+        attributes = {attr.key: attr.value.int_value for attr in by_name[total].attributes}
+        self.assertEqual(
+            attributes, {"dynamic_instrumentation.argument.item_count": 3, "dynamic_instrumentation.return_value": 5997}
+        )
+        self.assertEqual(
+            {attr.key: attr.value.string_value for attr in by_name[status].attributes},
+            {"dynamic_instrumentation.return_value": "ready"},
+        )
+
+    def test_return_only_function_exports_one_root_without_arguments(self):
+        def test_script():
+            from orders import receipt
+
+            receipt(42)
+
+        spans, stderr = self.run_with_config(test_script)
+        self.assertEqual([span.name for span in spans], ["orders:receipt"], stderr)
+        span = spans[0]
+        self.assertEqual(span.kind, span.SPAN_KIND_INTERNAL)
+        self.assertFalse(span.parent_span_id)
+        self.assertEqual(
+            {attr.key: attr.value.string_value for attr in span.attributes},
+            {"dynamic_instrumentation.return_value": "receipt-42"},
+        )
