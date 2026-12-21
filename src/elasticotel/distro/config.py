@@ -350,6 +350,7 @@ def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
     logger.debug('Updated entry_span_name_groups to "%s"', value)
     if _config:
         _config.entry_span_name_groups.update(value=value)
+    return ConfigUpdate()
 
 
 def _handle_dynamic_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
