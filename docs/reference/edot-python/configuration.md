@@ -568,7 +568,12 @@ Dynamic instrumentation imports the configured modules at startup, so use truste
 For decorators that expose `__wrapped__`, instrumentation traces the original Python function.
 Argument names, return values, and span duration refer to that function.
 Instrumentation skips nested functions, including wrappers that don't expose the original function, because multiple functions can share their code.
-Aliases and inherited methods that use the same implementation share a monitoring target.
+
+Instance and class method targets match the configured class and its subclasses.
+If several targets match the same implementation, the first configured class in Python's method resolution order determines the span name and capture settings.
+For example, targeting `orders:OrderView.dispatch` excludes sibling views that inherit the same `dispatch` method.
+Static methods have no receiver, so calls through any class that shares the implementation can produce spans.
+Function aliases also share a monitoring target.
 
 `PY_START` is the default event. It captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.

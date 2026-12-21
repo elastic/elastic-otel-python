@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from inspect import CO_VARARGS
 from logging import getLogger
 from threading import Lock
 from types import CodeType, FrameType, MappingProxyType
@@ -19,7 +20,12 @@ from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 from opentelemetry.util.types import AnyValue, Attributes
 
 from elasticotel.distro.version import __version__
-from elasticotel.instrumentation.dynamic_instrumentation._config import Target, load_targets, select_remote_targets
+from elasticotel.instrumentation.dynamic_instrumentation._config import (
+    Target,
+    Targets,
+    load_targets,
+    select_remote_targets,
+)
 
 _LOGGER = getLogger(__name__)
 _TOOL_IDS = (3, 4)
@@ -64,12 +70,42 @@ def _is_attribute_value(value: object, ancestors: set[int] | None = None) -> Typ
         ancestors.remove(object_id)
 
 
+def _match_target(group: tuple[Target, ...], frame: FrameType) -> Target | None:
+    """Choose the closest configured owner in the receiver's method resolution order."""
+    if len(group) == 1 and group[0].owner is None:
+        return group[0]
+
+    code = frame.f_code
+    if code.co_argcount:
+        receiver = frame.f_locals[code.co_varnames[0]]
+    elif code.co_flags & CO_VARARGS:
+        args = frame.f_locals[code.co_varnames[code.co_kwonlyargcount]]
+        receiver = args[0] if args else None
+    else:
+        receiver = None
+
+    # Avoid application-defined instance checks and metaclass attribute hooks.
+    best = None
+    distance = sys.maxsize
+    for target in group:
+        if target.owner is None:
+            continue
+        cls = receiver if target.class_method else type(receiver)
+        if not isinstance(cls, type):
+            continue
+        for index, base in enumerate(type.__getattribute__(cls, "__mro__")):
+            if base is target.owner and index < distance:
+                best, distance = target, index
+                break
+    return best or next((target for target in group if target.owner is None), None)
+
+
 class DynamicInstrumentationInstrumentor(BaseInstrumentor):
     """Instrumentor for configuration-driven function wrapping."""
 
     _lock: Lock = Lock()
-    _local_targets: Mapping[int, Target] = MappingProxyType({})
-    _targets: Mapping[int, Target] = _local_targets
+    _local_targets: Targets = MappingProxyType({})
+    _targets: Targets = _local_targets
     _spans: dict[int, dict[FrameType, _Invocation]]
     _tool_id: int | None = None
     _tracer: trace.Tracer
@@ -115,8 +151,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 monitoring.register_callback(tool_id, events.PY_UNWIND, self._on_unwind)
                 # PY_UNWIND cannot be enabled per code object on Python 3.12–3.14.
                 monitoring.set_events(tool_id, events.PY_UNWIND)
-                for target in configured.values():
-                    monitoring.set_local_events(tool_id, target.code, events.PY_START | events.PY_RETURN)
+                for group in configured.values():
+                    monitoring.set_local_events(tool_id, group[0].code, events.PY_START | events.PY_RETURN)
         except Exception:  # noqa: BLE001
             self._uninstrument()
             _LOGGER.warning("Could not enable dynamic instrumentation monitoring")
@@ -133,10 +169,11 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
             self._targets = selected
             return {
                 target.name: {"events": sorted(target.events), "capture_args": list(target.arguments)}
-                for target in selected.values()
+                for group in selected.values()
+                for target in group
             }
 
-    def _update_monitoring_masks(self, selected: Mapping[int, Target], changed: set[int]) -> None:
+    def _update_monitoring_masks(self, selected: Targets, changed: set[int]) -> None:
         tool_id = self._tool_id
         if tool_id is None or monitoring is None:
             raise RuntimeError("Dynamic instrumentation monitoring is unavailable")
@@ -146,7 +183,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
         rollback: list[tuple[CodeType, int]] = []
         try:
             for code_id in changed:
-                code = self._local_targets[code_id].code
+                code = self._local_targets[code_id][0].code
                 pending_mask = events.PY_RETURN if code_id in self._spans else events.NO_EVENTS
                 old_mask = both if code_id in self._targets else pending_mask
                 new_mask = both if code_id in selected else pending_mask
@@ -171,8 +208,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
             spans, self._spans = self._spans, {}
 
         events = monitoring.events
-        for target in targets.values():
-            monitoring.set_local_events(tool_id, target.code, events.NO_EVENTS)
+        for group in targets.values():
+            monitoring.set_local_events(tool_id, group[0].code, events.NO_EVENTS)
         monitoring.set_events(tool_id, events.NO_EVENTS)
         for event in (events.PY_START, events.PY_RETURN, events.PY_UNWIND):
             monitoring.register_callback(tool_id, event, None)
@@ -188,8 +225,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
     def _on_start(self, code: CodeType, _offset: int) -> None:
         code_id = id(code)
         with self._lock:
-            target = self._targets.get(code_id)
-            if target is None:
+            group = self._targets.get(code_id)
+            if group is None:
                 return
             spans = self._spans
             tracer = self._tracer
@@ -198,6 +235,9 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 return
             frame = sys._getframe(1)
             if frame.f_code is not code:
+                return
+            target = _match_target(group, frame)
+            if target is None:
                 return
             attributes: Attributes = None
             if target.arguments:

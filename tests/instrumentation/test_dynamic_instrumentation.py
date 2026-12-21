@@ -43,9 +43,23 @@ class RaisingDescriptor:
 
 
 class BaseService:
+    def dispatch(self, value: str) -> str:
+        return value
+
+    @classmethod
+    def describe(cls, value: str) -> str:
+        return value
+
+    def delegate(*args: object) -> object:
+        return args[1]
+
     @staticmethod
     def foo_inherited(flag: bool) -> bool:
         return flag
+
+
+class SiblingService(BaseService):
+    pass
 
 
 class WildcardService(BaseService):
@@ -247,6 +261,40 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
         self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
+
+    def test_inherited_pattern_filters_instance_and_class_receivers(self) -> None:
+        owner = f"{__name__}:WildcardService"
+        self.instrument({f"{owner}.d*": {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        for service in (BaseService(), SiblingService(), WildcardService()):
+            service.dispatch("item")
+            service.describe("item")
+            service.delegate("item")
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual(
+            [span.name for span in spans], [f"{owner}.{name}" for name in ("dispatch", "describe", "delegate")]
+        )
+        for span in spans:
+            self.assertEqual(span.attributes["dynamic_instrumentation.return_value"], "item")
+
+    def test_shared_method_selects_closest_owner_and_tracks_remote_changes(self) -> None:
+        base, left, right = (
+            f"{__name__}:{cls}.dispatch" for cls in ("BaseService", "WildcardService", "SiblingService")
+        )
+        self.instrument({base: {}, left: {"capture_args": ["value"]}, right: {"events": ["PY_RETURN"]}})
+        WildcardService().dispatch("left")
+        SiblingService().dispatch("right")
+        self.assertEqual(set(self.instrumentor.update_targets({left: {}})), {left})
+        SiblingService().dispatch("private")
+        WildcardService().dispatch("narrowed")
+        self.assertEqual(set(self.instrumentor.update_targets()), {base, left, right})
+        BaseService().dispatch("base")
+
+        spans = self.exporter.get_finished_spans()
+        self.assertEqual([span.name for span in spans], [left, right, left, base])
+        self.assertEqual(spans[0].attributes, {"dynamic_instrumentation.argument.value": "left"})
+        self.assertEqual(spans[1].attributes, {"dynamic_instrumentation.return_value": "right"})
+        self.assertEqual(spans[2].attributes, {})
 
     def test_method_pattern_discovers_each_signature(self) -> None:
         reference = f"{__name__}:WildcardService"

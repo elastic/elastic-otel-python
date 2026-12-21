@@ -23,19 +23,34 @@ class Target:
     code: CodeType
     arguments: tuple[str, ...]
     events: frozenset[str]
+    owner: type | None
+    class_method: bool
 
     @property
     def capture_return(self) -> bool:
         return "PY_RETURN" in self.events
 
 
-def _as_function(member: object) -> FunctionType | None:
+Targets = Mapping[int, tuple[Target, ...]]
+
+
+@dataclass(frozen=True)
+class _Resolved:
+    name: str
+    function: FunctionType
+    owner: type | None
+    class_method: bool
+
+
+def _resolve_member(name: str, current: object, member: object) -> _Resolved | None:
+    owner = current if isinstance(current, type) and type(member) is not staticmethod else None
+    class_method = type(member) is classmethod
     if type(member) in (staticmethod, classmethod):
         member = getattr(member, "__func__", None)
-    return member if isinstance(member, FunctionType) else None
+    return _Resolved(name, member, owner, class_method) if isinstance(member, FunctionType) else None
 
 
-def _resolve_functions(reference: str) -> list[tuple[str, FunctionType]]:
+def _resolve_functions(reference: str) -> list[_Resolved]:
     module, separator, path = reference.partition(":")
     *owners, member = path.split(".")
     wildcard = "*" in member
@@ -50,9 +65,9 @@ def _resolve_functions(reference: str) -> list[tuple[str, FunctionType]]:
     for part in owners:
         current = getattr_static(current, part)
     if not wildcard:
-        function = _as_function(getattr_static(current, member))
+        function = _resolve_member(reference, current, getattr_static(current, member))
         if function is not None:
-            return [(reference, function)]
+            return [function]
         raise TypeError("Expected a Python function or method")
 
     if not owners or not isinstance(current, type):
@@ -60,7 +75,7 @@ def _resolve_functions(reference: str) -> list[tuple[str, FunctionType]]:
 
     prefix = reference.rsplit(".", 1)[0]
     seen: set[str] = set()
-    matches: list[tuple[str, FunctionType]] = []
+    matches: list[_Resolved] = []
     # Walk the class dictionaries so lookup respects shadowing without invoking descriptors or __dir__.
     mro = cast(tuple[type, ...], type.__getattribute__(current, "__mro__"))
     for base in mro:
@@ -69,9 +84,9 @@ def _resolve_functions(reference: str) -> list[tuple[str, FunctionType]]:
             if name in seen or not fnmatchcase(name, member):
                 continue
             seen.add(name)
-            function = _as_function(value)
+            function = _resolve_member(f"{prefix}.{name}", current, value)
             if function is not None:
-                matches.append((f"{prefix}.{name}", function))
+                matches.append(function)
     if not matches:
         raise ValueError("No Python methods match the target")
     return matches
@@ -118,11 +133,12 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
     events, arguments = _target_options(settings)
     capture_all = arguments == ("*",)
     targets: list[Target] = []
-    for name, function in _resolve_functions(reference):
+    for resolved in _resolve_functions(reference):
+        name = resolved.name
         # sys.monitoring identifies code, so a decorator's wrapper can match every
         # function it decorates. Resolve the original before selecting parameters.
         try:
-            original = unwrap(function, stop=lambda obj: not isinstance(obj, FunctionType))
+            original = unwrap(resolved.function, stop=lambda obj: not isinstance(obj, FunctionType))
         except ValueError:
             _LOGGER.warning("Skipping dynamic instrumentation target %s with a wrapper loop", name)
             continue
@@ -139,19 +155,20 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
         selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
         if name == reference and not capture_all and selected != arguments:
             raise ValueError("Unknown argument name")
-        targets.append(Target(name, reference, code, selected, events))
+        targets.append(Target(name, reference, code, selected, events, resolved.owner, resolved.class_method))
     return targets
 
 
-def select_remote_targets(approved: Mapping[int, Target], configured: object) -> dict[int, Target]:
+def select_remote_targets(approved: Targets, configured: object) -> dict[int, tuple[Target, ...]]:
     if not isinstance(configured, Mapping):
         raise TypeError("Expected a mapping of dynamic instrumentation targets")
 
     by_reference: dict[str, list[tuple[int, Target]]] = {}
-    for code_id, target in approved.items():
-        by_reference.setdefault(target.reference, []).append((code_id, target))
+    for code_id, group in approved.items():
+        for target in group:
+            by_reference.setdefault(target.reference, []).append((code_id, target))
 
-    selected: dict[int, Target] = {}
+    selected: dict[int, tuple[Target, ...]] = {}
     for reference, settings in cast(Mapping[object, object], configured).items():
         if not isinstance(reference, str) or reference not in by_reference:
             raise ValueError(f"dynamic instrumentation target {reference!r} is not locally approved")
@@ -166,11 +183,11 @@ def select_remote_targets(approved: Mapping[int, Target], configured: object) ->
 
         for code_id, target in matches:
             capture = target.arguments if capture_all else tuple(arg for arg in arguments if arg in target.arguments)
-            selected[code_id] = replace(target, arguments=capture, events=events)
+            selected[code_id] = (*selected.get(code_id, ()), replace(target, arguments=capture, events=events))
     return selected
 
 
-def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
+def load_targets(configured: Mapping[str, object] | None) -> dict[int, tuple[Target, ...]]:
     if configured is None:
         return {}
 
@@ -178,7 +195,7 @@ def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
         _LOGGER.warning("Dynamic instrumentation targets must be a mapping")
         return {}
 
-    targets: dict[int, Target] = {}
+    targets: dict[int, tuple[Target, ...]] = {}
     for reference, settings in configured.items():
         try:
             matches = _parse_targets(reference, settings)
@@ -187,8 +204,9 @@ def load_targets(configured: Mapping[str, object] | None) -> dict[int, Target]:
             continue
         for target in matches:
             code_id = id(target.code)
-            if code_id in targets:
+            group = targets.get(code_id, ())
+            if any(other.owner is target.owner for other in group):
                 _LOGGER.warning("Ignoring duplicate dynamic instrumentation target %s", target.name)
                 continue
-            targets[code_id] = target
+            targets[code_id] = (*group, target)
     return targets
