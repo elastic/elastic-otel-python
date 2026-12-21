@@ -25,7 +25,6 @@ from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-import leb128
 from opentelemetry.util._importlib_metadata import version
 from oteltest import private as ot
 
@@ -109,12 +108,6 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
 
         telemetry = self.handler.telemetry.to_dict()
 
-        def decode_id(pb_id: str) -> str:
-            """Decode protobuf encoded ids to something more recognizable"""
-            encoded_id = base64.b64decode(pb_id)
-            decoded_id = leb128.u.decode(encoded_id)
-            return hex(decoded_id)
-
         def normalize_attributes(attributes) -> dict:
             """
             oteltest attributes are in the form:
@@ -132,7 +125,7 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
             }
             """
             return {
-                a["key"]: a["value"]["stringValue"] if "stringValue" in a["value"] else a["value"]["intValue"]
+                a["key"]: a["value"]["stringValue"] if "stringValue" in a["value"] else int(a["value"]["intValue"])
                 for a in attributes
             }
 
@@ -191,8 +184,9 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
                         span = proto_span.copy()
                         span["attributes"] = normalize_attributes(span.get("attributes", []))
                         span["resource"] = resource_attributes
-                        span["spanId"] = decode_id(span["spanId"])
-                        span["traceId"] = decode_id(span["traceId"])
+                        for key in ("traceId", "spanId", "parentSpanId"):
+                            if key in span:
+                                span[key] = base64.b64decode(span[key]).hex()
                         traces.append(span)
             traces_headers.append(request["headers"])
 

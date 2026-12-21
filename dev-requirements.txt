@@ -26,8 +26,6 @@ idna==3.22
     # via requests
 iniconfig==2.3.1
     # via pytest
-leb128==1.0.9
-    # via elastic-opentelemetry (pyproject.toml)
 opentelemetry-api==1.46.2
     # via
     #   elastic-opentelemetry (pyproject.toml)
@@ -114,7 +112,7 @@ pip-tools==7.7.0
     # via elastic-opentelemetry (pyproject.toml)
 pluggy==1.7.0
     # via pytest
-protobuf==7.37.0
+protobuf==7.37.1
     # via
     #   googleapis-common-protos
     #   opentelemetry-opamp-client
