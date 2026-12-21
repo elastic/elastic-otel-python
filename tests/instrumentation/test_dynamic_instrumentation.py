@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 from opentelemetry import trace
 from opentelemetry._opamp.proto import opamp_pb2
+from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -146,6 +147,22 @@ class TestDynamicInstrumentationSpans(TestCase):
     def instrument(self, targets: dict[str, object] | None = None) -> None:
         self.instrumentor.instrument(targets=targets, tracer_provider=self.provider)
         self.addCleanup(self.instrumentor.uninstrument)
+
+    def test_suppression_skips_span_creation_until_context_exits(self) -> None:
+        reference = f"{__name__}:Service.echo"
+        self.instrument({reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        service = Service()
+        with suppress_instrumentation():
+            self.assertEqual(service.echo("private"), "private")
+        self.assertEqual(self.exporter.get_finished_spans(), ())
+
+        self.assertEqual(service.echo("public"), "public")
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.name, reference)
+        self.assertEqual(
+            span.attributes,
+            {"dynamic_instrumentation.argument.value": "public", "dynamic_instrumentation.return_value": "public"},
+        )
 
     def test_shared_decorator_only_traces_the_selected_function(self) -> None:
         reference = f"{__name__}:checkout"
@@ -537,6 +554,26 @@ class TestDynamicInstrumentationSpans(TestCase):
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
 class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
+    async def test_suppression_is_local_to_the_async_task(self) -> None:
+        provider, exporter = make_provider()
+        self.addCleanup(provider.shutdown)
+        instrumentor = DynamicInstrumentationInstrumentor()
+        reference = f"{__name__}:wait_for_release"
+        instrumentor.instrument(tracer_provider=provider, targets={reference: {"events": ["PY_RETURN"]}})
+        self.addCleanup(instrumentor.uninstrument)
+
+        release = asyncio.Event()
+        with suppress_instrumentation():
+            suppressed = asyncio.create_task(wait_for_release("private", release))
+        traced = asyncio.create_task(wait_for_release("public", release))
+        await asyncio.sleep(0)
+        release.set()
+        self.assertEqual(await asyncio.gather(suppressed, traced), ["private", "public"])
+
+        (span,) = exporter.get_finished_spans()
+        self.assertEqual(span.name, reference)
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "public"})
+
     async def test_removed_target_finishes_its_suspended_span(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
