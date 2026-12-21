@@ -573,7 +573,10 @@ Instance and class method targets match the configured class and its subclasses.
 If several targets match the same implementation, the first configured class in Python's method resolution order determines the span name and capture settings.
 For example, targeting `orders:OrderView.dispatch` excludes sibling views that inherit the same `dispatch` method.
 Static methods have no receiver, so calls through any class that shares the implementation can produce spans.
-Function aliases also share a monitoring target.
+
+Configuring a function also traces calls through its aliases.
+For example, if `orders` defines `process_payment = checkout`, targeting `orders:checkout` produces spans named `orders:checkout` for calls to either name.
+If you configure both names, the SDK uses the first target's span name and capture settings, ignores the duplicate, and logs a warning.
 
 `PY_START` is the default event. It captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
