@@ -22,7 +22,6 @@ import pytest
 from opentelemetry.resource.detector.containerid import (
     ContainerResourceDetector,
 )
-from oteltest.telemetry import stack_traces
 
 from elasticotel.distro import version
 
@@ -489,7 +488,7 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         )
         self.assertEqual(returncode, 0, stderr)
         self.assertNotIn("Attempting to instrument while already instrumented", stderr)
-        return stack_traces(self.handler.telemetry), stderr
+        return self.get_telemetry()["traces"], stderr
 
     def test_wildcard_methods_export_one_child_per_call_after_invalid_target(self):
         def test_script():
@@ -506,20 +505,20 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         self.assertIn("orders:missing", stderr)
         total = "orders:OrderService.checkout_total"
         status = "orders:OrderService.checkout_status"
-        self.assertCountEqual([span.name for span in spans], ["parent", total, status])
-        by_name = {span.name: span for span in spans}
+        self.assertCountEqual([span["name"] for span in spans], ["parent", total, status])
+        by_name = {span["name"]: span for span in spans}
         parent = by_name["parent"]
         for child in (by_name[total], by_name[status]):
-            self.assertEqual(child.kind, child.SPAN_KIND_INTERNAL)
-            self.assertEqual(child.trace_id, parent.trace_id)
-            self.assertEqual(child.parent_span_id, parent.span_id)
+            self.assertEqual(child["kind"], "SPAN_KIND_INTERNAL")
+            self.assertEqual(child["traceId"], parent["traceId"])
+            self.assertEqual(child["parentSpanId"], parent["spanId"])
 
-        attributes = {attr.key: attr.value.int_value for attr in by_name[total].attributes}
         self.assertEqual(
-            attributes, {"dynamic_instrumentation.argument.item_count": 3, "dynamic_instrumentation.return_value": 5997}
+            by_name[total]["attributes"],
+            {"dynamic_instrumentation.argument.item_count": 3, "dynamic_instrumentation.return_value": 5997},
         )
         self.assertEqual(
-            {attr.key: attr.value.string_value for attr in by_name[status].attributes},
+            by_name[status]["attributes"],
             {"dynamic_instrumentation.return_value": "ready"},
         )
 
@@ -530,11 +529,11 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
             receipt(42)
 
         spans, stderr = self.run_with_config(test_script)
-        self.assertEqual([span.name for span in spans], ["orders:receipt"], stderr)
+        self.assertEqual([span["name"] for span in spans], ["orders:receipt"], stderr)
         span = spans[0]
-        self.assertEqual(span.kind, span.SPAN_KIND_INTERNAL)
-        self.assertFalse(span.parent_span_id)
+        self.assertEqual(span["kind"], "SPAN_KIND_INTERNAL")
+        self.assertNotIn("parentSpanId", span)
         self.assertEqual(
-            {attr.key: attr.value.string_value for attr in span.attributes},
+            span["attributes"],
             {"dynamic_instrumentation.return_value": "receipt-42"},
         )
