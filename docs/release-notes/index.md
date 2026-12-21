@@ -27,6 +27,22 @@ To check for security updates, go to [Security announcements for the Elastic sta
 % ### Fixes [edot-python-X.X.X-fixes]
 % *
 
+## 1.20.0 [edot-python-1.20.0-release-notes]
+
+### Features and enhancements [edot-python-1.20.0-features-enhancements]
+
+- Bump OpenTelemetry to 1.46.2/0.67b2 ([#721](https://github.com/elastic/elastic-otel-python/pull/721))
+
+  Upstream changes:
+  * [opentelemetry-python 1.46.0](https://github.com/open-telemetry/opentelemetry-python/discussions/6014)
+  * [opentelemetry-python 1.46.1](https://github.com/open-telemetry/opentelemetry-python/discussions/6023)
+  * [opentelemetry-python 1.46.2](https://github.com/open-telemetry/opentelemetry-python/discussions/6095)
+  * [opentelemetry-python-contrib 1.46.0](https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5435)
+  * [opentelemetry-python-contrib 1.46.2](https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5500)
+- Bump `opentelemetry-resource-detector-azure` to 0.4.0 ([#716](https://github.com/elastic/elastic-otel-python/pull/716))
+- Add options to name HTTP server entry spans by URL path when no route is available and to group entry span names using wildcard patterns ([#704](https://github.com/elastic/elastic-otel-python/pull/704))
+- Bump `opentelemetry-opamp-client` to 0.6b0 ([#713](https://github.com/elastic/elastic-otel-python/pull/713))
+
 ## 1.19.2 [edot-python-1.19.2-release-notes]
 
 ### Features and enhancements [edot-python-1.19.2-features-enhancements]
