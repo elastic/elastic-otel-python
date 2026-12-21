@@ -584,7 +584,17 @@ By default, the SDK captures no arguments. It ignores `capture_args` unless `eve
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
 `PY_RETURN` adds the result as `dynamic_instrumentation.return_value` when the function returns normally.
 Selecting either event or both creates one span per invocation.
-Choose arguments and return values that are suitable for export.
+If an exception escapes the function, the SDK ends the span without a return value attribute.
+
+### Supported argument and return values
+
+Dynamic instrumentation can capture `None`, strings, bytes, booleans, floating-point numbers, and integers in the signed 64-bit range (`-2**63` through `2**63 - 1`, inclusive).
+It also supports nested sequences, such as lists and tuples, and mappings with string keys, such as dictionaries.
+
+If a value contains an unsupported object, an out-of-range integer, a mapping with a non-string key, or a circular reference, the SDK omits the entire attribute.
+For example, if `items` contains a list of custom `Order` objects, the SDK skips `dynamic_instrumentation.argument.items` and still captures other selected arguments with supported values.
+
+Choose arguments and return values carefully. Nested values can contain sensitive data, such as credentials or personal information.
 
 ### Change dynamic instrumentation at runtime
 
