@@ -189,7 +189,7 @@ class ElasticIntegrationGRPCTestCase(unittest.TestCase):
                 for proto_scope_spans in resource_span["scopeSpans"]:
                     for proto_span in proto_scope_spans["spans"]:
                         span = proto_span.copy()
-                        span["attributes"] = normalize_attributes(span["attributes"])
+                        span["attributes"] = normalize_attributes(span.get("attributes", []))
                         span["resource"] = resource_attributes
                         span["spanId"] = decode_id(span["spanId"])
                         span["traceId"] = decode_id(span["traceId"])
