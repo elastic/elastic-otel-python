@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Callable
+from functools import wraps
 from unittest import IsolatedAsyncioTestCase, TestCase, skipUnless
 from unittest.mock import Mock, patch
 
@@ -60,6 +62,35 @@ class WildcardService(BaseService):
         pass
 
 
+def decorated(fn: Callable[[str], str]) -> Callable[[str], str]:
+    @wraps(fn)
+    def wrapper(value: str) -> str:
+        return fn(value)
+
+    return wrapper
+
+
+@decorated
+def checkout(value: str) -> str:
+    return value.upper()
+
+
+@decorated
+def login(value: str) -> str:
+    return value
+
+
+def make_handler(prefix: str) -> Callable[[str], str]:
+    def handler(value: str) -> str:
+        return prefix + value
+
+    return handler
+
+
+first_handler = make_handler("first")
+second_handler = make_handler("second")
+
+
 def identity(value: object) -> object:
     return value
 
@@ -101,6 +132,30 @@ class TestDynamicInstrumentationSpans(TestCase):
     def instrument(self, targets: dict[str, object] | None = None) -> None:
         self.instrumentor.instrument(targets=targets, tracer_provider=self.provider)
         self.addCleanup(self.instrumentor.uninstrument)
+
+    def test_shared_decorator_only_traces_the_selected_function(self) -> None:
+        reference = f"{__name__}:checkout"
+        self.instrument({reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        self.assertEqual(login("private"), "private")
+        self.assertEqual(checkout("order"), "ORDER")
+
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.name, reference)
+        self.assertEqual(
+            span.attributes,
+            {"dynamic_instrumentation.argument.value": "order", "dynamic_instrumentation.return_value": "ORDER"},
+        )
+
+    def test_skips_factory_functions_with_shared_code(self) -> None:
+        reference = f"{__name__}:first_handler"
+        with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
+            self.instrument({reference: {"capture_args": ["value"]}, f"{__name__}:identity": {}})
+        self.assertIn(reference, logs.output[0])
+        first_handler("one")
+        second_handler("private")
+        identity("ok")
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.name, f"{__name__}:identity")
 
     def test_entry_and_return_update_one_internal_span(self) -> None:
         reference = f"{__name__}:Service.calculate"

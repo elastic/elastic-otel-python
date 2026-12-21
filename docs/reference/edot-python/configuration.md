@@ -565,6 +565,11 @@ Use `module:function` for a function or `module:Class.method` for a method.
 A `*` in the method name matches multiple methods, including inherited methods.
 Dynamic instrumentation imports the configured modules at startup, so use trusted configuration.
 
+For decorators that expose `__wrapped__`, instrumentation traces the original Python function.
+Argument names, return values, and span duration refer to that function.
+Instrumentation skips nested functions, including wrappers that don't expose the original function, because multiple functions can share their code.
+Aliases and inherited methods that use the same implementation share a monitoring target.
+
 `PY_START` is the default event. It captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
 `PY_RETURN` adds the result as `dynamic_instrumentation.return_value` on the same span.

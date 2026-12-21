@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from importlib import import_module
-from inspect import CO_VARARGS, CO_VARKEYWORDS, getattr_static
+from inspect import CO_NESTED, CO_VARARGS, CO_VARKEYWORDS, getattr_static, unwrap
 from logging import getLogger
 from types import CodeType, FunctionType
 from typing import cast
@@ -119,7 +119,22 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
     capture_all = arguments == ("*",)
     targets: list[Target] = []
     for name, function in _resolve_functions(reference):
-        code = function.__code__
+        # sys.monitoring identifies code, so a decorator's wrapper can match every
+        # function it decorates. Resolve the original before selecting parameters.
+        try:
+            original = unwrap(function, stop=lambda obj: not isinstance(obj, FunctionType))
+        except ValueError:
+            _LOGGER.warning("Skipping dynamic instrumentation target %s with a wrapper loop", name)
+            continue
+        if not isinstance(original, FunctionType):
+            _LOGGER.warning("Skipping dynamic instrumentation target %s without a Python function", name)
+            continue
+        code = original.__code__
+        # Factory calls reuse nested code even when they bind different defaults
+        # instead of capturing variables in a closure.
+        if code.co_flags & CO_NESTED:
+            _LOGGER.warning("Skipping nested dynamic instrumentation target %s because its code can be shared", name)
+            continue
         parameters = _parameter_names(code)
         selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
         if name == reference and not capture_all and selected != arguments:
