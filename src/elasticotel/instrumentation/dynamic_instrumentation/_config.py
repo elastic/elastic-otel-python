@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from importlib import import_module
 from inspect import CO_NESTED, CO_VARARGS, CO_VARKEYWORDS, getattr_static, unwrap
@@ -19,7 +19,6 @@ _SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
 @dataclass(frozen=True)
 class Target:
     name: str
-    reference: str
     code: CodeType
     arguments: tuple[str, ...]
     events: frozenset[str]
@@ -130,7 +129,20 @@ def _target_options(settings: object) -> tuple[frozenset[str], tuple[str, ...]]:
     return events, arguments
 
 
-def _parse_targets(reference: str, settings: object) -> list[Target]:
+def _target_code(function: Callable[..., object]) -> CodeType:
+    # sys.monitoring identifies code, so a decorator's wrapper can match every
+    # function it decorates. Resolve the original before selecting parameters.
+    original = unwrap(function, stop=lambda obj: not isinstance(obj, FunctionType))
+    if not isinstance(original, FunctionType):
+        raise TypeError("Expected a Python function")
+    # Factory calls reuse nested code even when they bind different defaults
+    # instead of capturing variables in a closure.
+    if original.__code__.co_flags & CO_NESTED:
+        raise ValueError("Nested functions can share code")
+    return original.__code__
+
+
+def _parse_targets(reference: str, settings: object, errors: list[str]) -> list[Target]:
     events, arguments = _target_options(settings)
     if not events:
         return []
@@ -138,74 +150,36 @@ def _parse_targets(reference: str, settings: object) -> list[Target]:
     targets: list[Target] = []
     for resolved in _resolve_functions(reference):
         name = resolved.name
-        # sys.monitoring identifies code, so a decorator's wrapper can match every
-        # function it decorates. Resolve the original before selecting parameters.
         try:
-            original = unwrap(resolved.function, stop=lambda obj: not isinstance(obj, FunctionType))
-        except ValueError:
-            _LOGGER.warning("Skipping dynamic instrumentation target %s with a wrapper loop", name)
-            continue
-        if not isinstance(original, FunctionType):
-            _LOGGER.warning("Skipping dynamic instrumentation target %s without a Python function", name)
-            continue
-        code = original.__code__
-        # Factory calls reuse nested code even when they bind different defaults
-        # instead of capturing variables in a closure.
-        if code.co_flags & CO_NESTED:
-            _LOGGER.warning("Skipping nested dynamic instrumentation target %s because its code can be shared", name)
+            code = _target_code(resolved.function)
+        except (TypeError, ValueError) as exc:
+            errors.append(f"Skipping dynamic instrumentation target {name}: {exc}")
             continue
         parameters = _parameter_names(code)
         selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
         if name == reference and not capture_all and selected != arguments:
             raise ValueError("Unknown argument name")
-        targets.append(Target(name, reference, code, selected, events, resolved.owner, resolved.class_method))
+        targets.append(Target(name, code, selected, events, resolved.owner, resolved.class_method))
     return targets
 
 
-def select_remote_targets(approved: Targets, configured: object) -> dict[int, tuple[Target, ...]]:
-    if not isinstance(configured, Mapping):
-        raise TypeError("Expected a mapping of dynamic instrumentation targets")
-
-    by_reference: dict[str, list[tuple[int, Target]]] = {}
-    for code_id, group in approved.items():
-        for target in group:
-            by_reference.setdefault(target.reference, []).append((code_id, target))
-
-    selected: dict[int, tuple[Target, ...]] = {}
-    for reference, settings in cast(Mapping[object, object], configured).items():
-        if not isinstance(reference, str) or reference not in by_reference:
-            raise ValueError(f"dynamic instrumentation target {reference!r} is not locally approved")
-        matches = by_reference[reference]
-        events, arguments = _target_options(settings)
-        if not events:
-            continue
-        if events - matches[0][1].events:
-            raise ValueError(f"dynamic instrumentation events for {reference!r} are not locally approved")
-        capture_all = arguments == ("*",)
-        allowed = {argument for _, target in matches for argument in target.arguments}
-        if not capture_all and set(arguments) - allowed:
-            raise ValueError(f"dynamic instrumentation arguments for {reference!r} are not locally approved")
-
-        for code_id, target in matches:
-            capture = target.arguments if capture_all else tuple(arg for arg in arguments if arg in target.arguments)
-            selected[code_id] = (*selected.get(code_id, ()), replace(target, arguments=capture, events=events))
-    return selected
-
-
-def load_targets(configured: Mapping[str, object] | None) -> dict[int, tuple[Target, ...]]:
+def load_targets(configured: object) -> tuple[Targets, list[str]]:
+    """Resolve targets and report errors without deciding which entries to apply."""
     if configured is None:
-        return {}
-
+        return {}, []
     if not isinstance(configured, Mapping):
-        _LOGGER.warning("Dynamic instrumentation targets must be a mapping")
-        return {}
+        return {}, ["Expected a mapping of dynamic instrumentation targets"]
 
+    errors: list[str] = []
     targets: dict[int, tuple[Target, ...]] = {}
-    for reference, settings in configured.items():
+    for reference, settings in cast(Mapping[object, object], configured).items():
+        if not isinstance(reference, str):
+            errors.append("Expected a string target reference")
+            continue
         try:
-            matches = _parse_targets(reference, settings)
+            matches = _parse_targets(reference, settings, errors)
         except (Exception, SystemExit):  # noqa: BLE001 - target imports run application code
-            _LOGGER.warning("Could not configure dynamic instrumentation target %r", reference)
+            errors.append(f"Could not configure dynamic instrumentation target {reference!r}")
             continue
         for target in matches:
             code_id = id(target.code)
@@ -214,4 +188,4 @@ def load_targets(configured: Mapping[str, object] | None) -> dict[int, tuple[Tar
                 _LOGGER.warning("Ignoring duplicate dynamic instrumentation target %s", target.name)
                 continue
             targets[code_id] = (*group, target)
-    return targets
+    return targets, errors

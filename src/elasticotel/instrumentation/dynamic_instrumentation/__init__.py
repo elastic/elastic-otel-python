@@ -24,7 +24,6 @@ from elasticotel.instrumentation.dynamic_instrumentation._config import (
     Target,
     Targets,
     load_targets,
-    select_remote_targets,
 )
 
 _LOGGER = getLogger(__name__)
@@ -37,6 +36,11 @@ if sys.version_info >= (3, 12):
     monitoring = sys.monitoring
 else:
     monitoring = None
+
+
+@dataclass(frozen=True)
+class TargetUpdateError:
+    message: str
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
     _targets: Targets = _local_targets
     _spans: dict[int, dict[FrameType, _Invocation]]
     _tool_id: int | None = None
+    _tracer_provider: trace.TracerProvider | None = None
     _tracer: trace.Tracer
 
     def instrumentation_dependencies(self) -> Collection[str]:
@@ -127,11 +132,59 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
             _LOGGER.debug("Dynamic instrumentation requires Python 3.12 or newer")
             return
 
-        configured = load_targets(targets)
-        if not configured:
-            return
+        try:
+            configured, errors = load_targets(targets)
+            for error in errors:
+                _LOGGER.warning("%s", error)
+            with self._lock:
+                self._tracer_provider = tracer_provider
+                self._local_targets = configured
+                self._apply_targets(configured)
+        except Exception:
+            _LOGGER.warning("Could not enable dynamic instrumentation", exc_info=True)
 
-        tracer = trace.get_tracer(__name__, __version__, tracer_provider)
+    def update_targets(self, configured: object = None) -> dict[str, dict[str, list[str]]] | TargetUpdateError:
+        """Return the effective map on success, or a rejection without changing the active targets."""
+        try:
+            # Imports can execute application code, including already monitored functions.
+            remote, errors = load_targets(configured)
+            if errors:
+                return TargetUpdateError("\n".join(errors))
+            if remote and not self.is_instrumented_by_opentelemetry:
+                # OpAMP may run before CLI instrumentation or without a local plugin entry.
+                self.instrument()
+
+            with self._lock:
+                selected = self._local_targets if configured is None else remote
+                self._apply_targets(selected)
+                return {
+                    target.name: {"events": sorted(target.events), "capture_args": list(target.arguments)}
+                    for group in selected.values()
+                    for target in group
+                }
+        except Exception:
+            _LOGGER.warning("Could not apply dynamic instrumentation update", exc_info=True)
+            return TargetUpdateError("Could not apply dynamic instrumentation update")
+
+    def _apply_targets(self, selected: Targets) -> None:
+        # Called under the lock. Publish only after every monitoring mask succeeds.
+        changed = self._targets.keys() ^ selected.keys()
+        if changed:
+            starting = self._tool_id is None
+            try:
+                if starting:
+                    self._start_monitoring()
+                self._update_monitoring_masks(selected, changed)
+            except Exception:
+                if starting:
+                    self._stop_monitoring()
+                raise
+        self._targets = selected
+
+    def _start_monitoring(self) -> None:
+        if monitoring is None:
+            raise RuntimeError("Dynamic instrumentation requires Python 3.12 or newer")
+        self._tracer = trace.get_tracer(__name__, __version__, self._tracer_provider)
         for tool_id in _TOOL_IDS:
             try:
                 monitoring.use_tool_id(tool_id, "opentelemetry-dynamic-instrumentation")
@@ -139,42 +192,16 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 continue
             break
         else:
-            _LOGGER.warning("No sys.monitoring tool ID available for dynamic instrumentation")
-            return
+            raise RuntimeError("No sys.monitoring tool ID available for dynamic instrumentation")
 
+        self._tool_id = tool_id
+        self._spans = {}
         events = monitoring.events
-        try:
-            with self._lock:
-                self._tracer = tracer
-                self._tool_id = tool_id
-                self._local_targets = self._targets = configured
-                self._spans = {}
-                monitoring.register_callback(tool_id, events.PY_START, self._on_start)
-                monitoring.register_callback(tool_id, events.PY_RETURN, self._on_return)
-                monitoring.register_callback(tool_id, events.PY_UNWIND, self._on_unwind)
-                # PY_UNWIND cannot be enabled per code object on Python 3.12–3.14.
-                monitoring.set_events(tool_id, events.PY_UNWIND)
-                for group in configured.values():
-                    monitoring.set_local_events(tool_id, group[0].code, events.PY_START | events.PY_RETURN)
-        except Exception:  # noqa: BLE001
-            self._uninstrument()
-            _LOGGER.warning("Could not enable dynamic instrumentation monitoring")
-
-    def update_targets(self, configured: object = None) -> dict[str, dict[str, list[str]]]:
-        """Apply remote targets, or restore the local targets when omitted."""
-        with self._lock:
-            selected = (
-                self._local_targets if configured is None else select_remote_targets(self._local_targets, configured)
-            )
-            changed = self._targets.keys() ^ selected.keys()
-            if changed:
-                self._update_monitoring_masks(selected, changed)
-            self._targets = selected
-            return {
-                target.name: {"events": sorted(target.events), "capture_args": list(target.arguments)}
-                for group in selected.values()
-                for target in group
-            }
+        monitoring.register_callback(tool_id, events.PY_START, self._on_start)
+        monitoring.register_callback(tool_id, events.PY_RETURN, self._on_return)
+        monitoring.register_callback(tool_id, events.PY_UNWIND, self._on_unwind)
+        # PY_UNWIND cannot be enabled per code object on Python 3.12–3.14.
+        monitoring.set_events(tool_id, events.PY_UNWIND)
 
     def _update_monitoring_masks(self, selected: Targets, changed: set[int]) -> None:
         tool_id = self._tool_id
@@ -186,7 +213,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
         rollback: list[tuple[CodeType, int]] = []
         try:
             for code_id in changed:
-                code = self._local_targets[code_id][0].code
+                group = selected[code_id] if code_id in selected else self._targets[code_id]
+                code = group[0].code
                 pending_mask = events.PY_RETURN if code_id in self._spans else events.NO_EVENTS
                 old_mask = both if code_id in self._targets else pending_mask
                 new_mask = both if code_id in selected else pending_mask
@@ -200,23 +228,33 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                     _LOGGER.warning("Could not restore a dynamic instrumentation monitoring mask")
             raise RuntimeError("Could not update dynamic instrumentation monitoring") from exc
 
-    def _uninstrument(self, **kwargs: Any) -> None:
-        with self._lock:
-            tool_id = self._tool_id
-            if tool_id is None or monitoring is None:
-                return
-            self._tool_id = None
-            targets, self._local_targets = self._local_targets, {}
-            self._targets = {}
-            spans, self._spans = self._spans, {}
-
+    def _stop_monitoring(self) -> None:
+        tool_id = self._tool_id
+        if tool_id is None or monitoring is None:
+            return
         events = monitoring.events
-        for group in targets.values():
+        for group in self._targets.values():
             monitoring.set_local_events(tool_id, group[0].code, events.NO_EVENTS)
+        # Removed targets may still have return events armed for suspended calls.
+        for code_id, invocations in self._spans.items():
+            if code_id not in self._targets:
+                monitoring.set_local_events(tool_id, next(iter(invocations)).f_code, events.NO_EVENTS)
         monitoring.set_events(tool_id, events.NO_EVENTS)
         for event in (events.PY_START, events.PY_RETURN, events.PY_UNWIND):
             monitoring.register_callback(tool_id, event, None)
         monitoring.free_tool_id(tool_id)
+        self._tool_id = None
+
+    def _uninstrument(self, **kwargs: Any) -> None:
+        with self._lock:
+            self._local_targets = {}
+            self._tracer_provider = None
+            if self._tool_id is None:
+                return
+            self._stop_monitoring()
+            self._targets = {}
+            spans, self._spans = self._spans, {}
+
         for invocations in spans.values():
             for invocation in invocations.values():
                 try:

@@ -586,6 +586,29 @@ Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemet
 Selecting either event or both creates one span per invocation.
 Choose arguments and return values that are suitable for export.
 
+### Change dynamic instrumentation at runtime
+
+[Central configuration](#central-configuration-settings) can turn on dynamic instrumentation without local targets.
+Set `dynamic_instrumentation` to a target map or a JSON string containing that map.
+For example, the following central configuration captures only the return value of `checkout`.
+
+```json
+{
+  "dynamic_instrumentation": {
+    "orders.checkout:OrderService.checkout": {"events": ["PY_RETURN"]}
+  }
+}
+```
+
+The central map replaces all local targets and can select new functions, events, and arguments.
+Applying an update can import application modules and export sensitive data.
+Restrict access to central configuration to trusted administrators.
+
+Set `dynamic_instrumentation` to `{}` to turn off all targets.
+Remove the option to restore the local targets or turn off tracing if there are no local targets.
+Changes apply to subsequent calls. Calls already in progress finish with their original settings.
+If the SDK can't validate or apply the map, it reports the failure and keeps the previous settings.
+
 ## LLM settings
 
 LLM instrumentations implement the following configuration options:

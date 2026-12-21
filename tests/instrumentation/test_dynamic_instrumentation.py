@@ -21,7 +21,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from elasticotel.distro.config import Config, EDOTOpAMPCallbacks
-from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor
+from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor, TargetUpdateError
 from elasticotel.sdk.sampler import DefaultSampler
 
 
@@ -441,7 +441,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_opamp_override_reports_effective_config_and_restores_local_targets(self) -> None:
         reference = f"{__name__}:Service.calculate"
-        local = {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value", "factor"]}
+        local = {"events": ["PY_START"], "capture_args": ["factor"]}
         self.instrument({reference: local})
         config = Config()
         agent = Mock()
@@ -455,32 +455,52 @@ class TestDynamicInstrumentationSpans(TestCase):
             remote = opamp_pb2.AgentRemoteConfig(config=config_map, config_hash=config_hash)
             callbacks.on_message(agent, client, opamp_pb2.ServerToAgent(remote_config=remote))
 
-        narrowed = {"events": ["PY_START"], "capture_args": ["value"]}
-        effective = {reference: narrowed}
+        override = {"events": ["PY_RETURN", "PY_START"], "capture_args": ["value"]}
+        effective = {reference: override}
         with patch("elasticotel.distro.config._get_config", return_value=config):
-            send({"dynamic_instrumentation": json.dumps(effective)}, b"narrow")
+            send({"dynamic_instrumentation": json.dumps(effective)}, b"replace")
             client.update_remote_config_status.assert_called_with(
-                remote_config_hash=b"narrow", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
+                remote_config_hash=b"replace", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
             )
             client.update_effective_config.assert_called_with(
                 {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
                 content_type="application/json",
             )
 
+            previous = config.to_dict()
+            for invalid in (None, "null", "{", [], {reference: {"events": ["unknown"]}}):
+                with self.subTest(invalid=invalid):
+                    send({"dynamic_instrumentation": invalid}, b"invalid")
+                    self.assertEqual(
+                        client.update_remote_config_status.call_args.kwargs["status"],
+                        opamp_pb2.RemoteConfigStatuses_FAILED,
+                    )
+                    self.assertEqual(config.to_dict(), previous)
             send(
-                {"dynamic_instrumentation": {reference: {"events": ["PY_START"], "capture_args": ["secret"]}}},
+                {
+                    "logging_level": "debug",
+                    "dynamic_instrumentation": {reference: {"events": ["PY_START"], "capture_args": ["missing"]}},
+                },
                 b"reject",
             )
+            self.assertEqual(config.to_dict(), {**previous, "logging_level": "debug"})
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"reject",
                 status=opamp_pb2.RemoteConfigStatuses_FAILED,
-                error_message=f"dynamic_instrumentation: dynamic instrumentation arguments for {reference!r} are not locally approved",
+                error_message=f"dynamic_instrumentation: Could not configure dynamic instrumentation target {reference!r}",
             )
             client.update_effective_config.assert_called_with(
                 {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
                 content_type="application/json",
             )
             self.assertEqual(Service.calculate(4, secret="hidden"), 10.0)
+
+            send({"logging_level": "invalid", "dynamic_instrumentation": "{"}, b"both-invalid")
+            client.update_remote_config_status.assert_called_with(
+                remote_config_hash=b"both-invalid",
+                status=opamp_pb2.RemoteConfigStatuses_FAILED,
+                error_message="Logging level not handled: invalid\ndynamic_instrumentation: Invalid JSON",
+            )
 
             send({"dynamic_instrumentation": {}}, b"disable")
             self.assertEqual(config.to_dict()["dynamic_instrumentation"], {})
@@ -492,29 +512,71 @@ class TestDynamicInstrumentationSpans(TestCase):
             )
             self.assertEqual(Service.calculate(6), 15.0)
 
-        narrowed_span, restored_span = self.exporter.get_finished_spans()
-        self.assertEqual(narrowed_span.attributes, {"dynamic_instrumentation.argument.value": 4})
+        remote_span, restored_span = self.exporter.get_finished_spans()
         self.assertEqual(
-            restored_span.attributes,
-            {
-                "dynamic_instrumentation.argument.value": 6,
-                "dynamic_instrumentation.argument.factor": 2.5,
-                "dynamic_instrumentation.return_value": 15.0,
-            },
+            remote_span.attributes,
+            {"dynamic_instrumentation.argument.value": 4, "dynamic_instrumentation.return_value": 10.0},
         )
+        self.assertEqual(restored_span.attributes, {"dynamic_instrumentation.argument.factor": 2.5})
 
-    def test_remote_update_rejects_unknown_target_without_importing_it(self) -> None:
-        reference = f"{__name__}:Service.echo"
-        self.instrument({reference: {"events": ["PY_START"], "capture_args": ["value"]}})
-        with patch("elasticotel.instrumentation.dynamic_instrumentation._config.import_module") as import_module:
-            with self.assertRaisesRegex(ValueError, "not locally approved"):
-                self.instrumentor.update_targets(
-                    {reference: {"events": ["PY_START"]}, "remote_only:unapproved": {"events": ["PY_START"]}}
-                )
-            import_module.assert_not_called()
-        self.assertEqual(Service().echo("hello"), "hello")
+    def test_remote_activation_before_cli_instrumentation(self) -> None:
+        reference = f"{__name__}:WildcardService.foo*"
+        settings = {reference: {"events": ["PY_RETURN"]}}
+        remote = opamp_pb2.AgentRemoteConfig(config_hash=b"activate")
+        entry = remote.config.config_map["elastic"]
+        entry.body = json.dumps({"dynamic_instrumentation": settings}).encode()
+        entry.content_type = "application/json"
+        client = Mock()
+        self.addCleanup(self.instrumentor.uninstrument)
+        with (
+            patch("opentelemetry.trace.get_tracer_provider", return_value=self.provider),
+            patch("elasticotel.distro.config._get_config", return_value=Config()),
+        ):
+            EDOTOpAMPCallbacks().on_message(Mock(), client, opamp_pb2.ServerToAgent(remote_config=remote))
+        client.update_remote_config_status.assert_called_once_with(
+            remote_config_hash=b"activate", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
+        )
+        WildcardService().foo(3)
+        WildcardService.foo2(4)
+        self.assertEqual(self.instrumentor.update_targets(), {})
+        WildcardService().foo(5)
+        first, second = self.exporter.get_finished_spans()
+        self.assertEqual(first.attributes, {"dynamic_instrumentation.return_value": 3})
+        self.assertEqual(second.attributes, {"dynamic_instrumentation.return_value": 4})
+
+    def test_remote_activation_without_local_targets_retries_after_failure(self) -> None:
+        self.instrument()
+        reference = f"{__name__}:identity"
+        targets = {reference: {"events": ["PY_START"], "capture_args": ["value"]}}
+        monitoring = getattr(sys, "monitoring", None)
+        with patch.object(monitoring, "set_local_events", side_effect=ValueError("test failure")):
+            self.assertIsInstance(self.instrumentor.update_targets(targets), TargetUpdateError)
+        self.assertIsNone(self.instrumentor._tool_id)
+        self.assertEqual(self.instrumentor.update_targets(targets), targets)
+        identity("enabled")
+        self.assertEqual(self.instrumentor.update_targets({}), {})
+        identity("disabled")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "enabled"})
+
+    def test_remote_map_replaces_local_targets_and_rejects_partial_updates(self) -> None:
+        local = f"{__name__}:Service.echo"
+        remote = f"{__name__}:identity"
+        self.instrument({local: {"events": ["PY_START"]}})
+        self.instrumentor.update_targets({remote: {"events": ["PY_RETURN"]}})
+        Service().echo("omitted")
+        for invalid in ("missing", "first_handler", "WildcardService.missing*"):
+            with self.subTest(invalid=invalid):
+                result = self.instrumentor.update_targets(
+                    {local: {"events": ["PY_START"]}, f"{__name__}:{invalid}": {"events": ["PY_START"]}}
+                )
+                self.assertIsInstance(result, TargetUpdateError)
+        Service().echo("still omitted")
+        identity("still enabled")
+        self.instrumentor.update_targets()
+        identity("removed")
+        Service().echo("restored")
+        self.assertEqual([span.name for span in self.exporter.get_finished_spans()], [remote, local])
 
     def test_remote_update_rolls_back_monitoring_masks_on_failure(self) -> None:
         self.instrument(
@@ -531,11 +593,10 @@ class TestDynamicInstrumentationSpans(TestCase):
                 raise ValueError("test failure")
             set_local_events(tool_id, code, events)
 
-        with (
-            patch.object(monitoring, "set_local_events", side_effect=fail_second_mask),
-            self.assertRaisesRegex(RuntimeError, "Could not update dynamic instrumentation monitoring"),
-        ):
-            self.instrumentor.update_targets({})
+        with patch.object(monitoring, "set_local_events", side_effect=fail_second_mask):
+            result = self.instrumentor.update_targets({f"{__name__}:checkout": {"events": ["PY_START"]}})
+        self.assertIsInstance(result, TargetUpdateError)
+        checkout("omitted")
         self.assertEqual(Service().echo("hello"), "hello")
         self.assertEqual(identity(3), 3)
         self.assertEqual(len(self.exporter.get_finished_spans()), 2)
@@ -554,6 +615,26 @@ class TestDynamicInstrumentationSpans(TestCase):
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
 class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
+    async def test_remote_replacement_preserves_in_flight_capture_settings(self) -> None:
+        provider, exporter = make_provider()
+        self.addCleanup(provider.shutdown)
+        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor.instrument(tracer_provider=provider)
+        self.addCleanup(instrumentor.uninstrument)
+        reference = f"{__name__}:wait_for_release"
+        instrumentor.update_targets({reference: {"events": ["PY_RETURN"]}})
+        release = asyncio.Event()
+        task = asyncio.create_task(wait_for_release("original", release))
+        await asyncio.sleep(0)
+        instrumentor.update_targets({reference: {"events": ["PY_START"], "capture_args": ["value"]}})
+        release.set()
+        await wait_for_release("replacement", release)
+        await task
+
+        new, old = exporter.get_finished_spans()
+        self.assertEqual(new.attributes, {"dynamic_instrumentation.argument.value": "replacement"})
+        self.assertEqual(old.attributes, {"dynamic_instrumentation.return_value": "original"})
+
     async def test_suppression_is_local_to_the_async_task(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)

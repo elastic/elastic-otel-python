@@ -354,18 +354,23 @@ def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
 
 
 def _handle_dynamic_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
-    from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor
+    from elasticotel.instrumentation.dynamic_instrumentation import (
+        DynamicInstrumentationInstrumentor,
+        TargetUpdateError,
+    )
 
     has_override = DYNAMIC_INSTRUMENTATION_CONFIG_KEY in remote_config
     targets = remote_config.get(DYNAMIC_INSTRUMENTATION_CONFIG_KEY)
-    try:
-        if isinstance(targets, str):
+    if isinstance(targets, str):
+        try:
             targets = json.loads(targets)
-        if has_override and targets is None:
-            raise TypeError("Expected a mapping of dynamic instrumentation targets")
-        effective = DynamicInstrumentationInstrumentor().update_targets(targets)
-    except (TypeError, ValueError, RuntimeError) as exc:
-        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: {exc}")
+        except (ValueError, RecursionError):
+            return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: Invalid JSON")
+    if has_override and targets is None:
+        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: Expected a mapping of targets")
+    effective = DynamicInstrumentationInstrumentor().update_targets(targets)
+    if isinstance(effective, TargetUpdateError):
+        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: {effective.message}")
     if config := _get_config():
         config.dynamic_instrumentation = effective if effective or has_override else None
     return ConfigUpdate()
