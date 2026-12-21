@@ -259,8 +259,28 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(identity("result"), "result")
         first, second, third = self.exporter.get_finished_spans()
         self.assertEqual(first.attributes, {})
-        self.assertEqual(second.attributes, {"dynamic_instrumentation.return_value": 1 << 63})
+        self.assertEqual(second.attributes, {})
         self.assertEqual(third.attributes, {"dynamic_instrumentation.return_value": "result"})
+
+    def test_integer_bounds_on_entry_and_return(self) -> None:
+        self.instrument({f"{__name__}:identity": {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        minimum, maximum = -(1 << 63), (1 << 63) - 1
+        for value in (minimum, maximum):
+            with self.subTest(value=value):
+                self.exporter.clear()
+                self.assertIs(identity(value), value)
+                (span,) = self.exporter.get_finished_spans()
+                self.assertEqual(
+                    span.attributes,
+                    {"dynamic_instrumentation.argument.value": value, "dynamic_instrumentation.return_value": value},
+                )
+
+        for invalid in (minimum - 1, maximum + 1, [0, minimum - 1], {"nested": [maximum + 1]}):
+            with self.subTest(value=invalid):
+                self.exporter.clear()
+                self.assertIs(identity(invalid), invalid)
+                (span,) = self.exporter.get_finished_spans()
+                self.assertEqual(span.attributes, {})
 
     def test_sequence_is_exported_on_entry_and_return(self) -> None:
         self.instrument(

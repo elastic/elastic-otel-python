@@ -46,8 +46,11 @@ class _Invocation:
 
 
 def _is_attribute_value(value: object, ancestors: set[int] | None = None) -> TypeGuard[AnyValue]:
-    if value is None or isinstance(value, (str, bool, int, float, bytes)):
+    if value is None or isinstance(value, (str, bool, float, bytes)):
         return True
+    if isinstance(value, int):
+        # OTLP encodes integer attributes as signed 64-bit values.
+        return -(1 << 63) <= value < (1 << 63)
     object_id = id(value)
     if not isinstance(value, (Sequence, Mapping)):
         return False
