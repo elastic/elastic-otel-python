@@ -6,9 +6,13 @@
     "separateMinorPatch": true,
     "packageRules": [
         {
+            "matchPackageNames": ["docker.elastic.co/wolfi/python"],
+            "allowedVersions": "/^v?3\\.12\\./"
+        },
+        {
             "groupName": "python",
             "matchUpdateTypes": ["patch"],
-            "matchPackageNames": ["wolfi/python"]
+            "matchPackageNames": ["docker.elastic.co/wolfi/python"]
         }
     ]
 }
