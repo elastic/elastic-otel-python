@@ -544,6 +544,11 @@ Neither option is available with [declarative configuration](#declarative-config
 
 ## Dynamic instrumentation
 
+```{applies_to}
+product:
+  edot_python: preview 1.21.0
+```
+
 Use dynamic instrumentation with CPython 3.12 or later to create internal spans for selected functions or methods.
 Install the `config` extra and add the following block to your [declarative configuration file](#declarative-configuration).
 
