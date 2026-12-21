@@ -117,13 +117,14 @@ def _target_options(settings: object) -> tuple[frozenset[str], tuple[str, ...]]:
     if options.keys() - {"events", "capture_args"}:
         raise ValueError("Expected events and capture_args settings")
 
-    events = frozenset(_string_list(options.get("events", ("PY_START",))))
-    if not events or events - _SUPPORTED_EVENTS:
+    events = frozenset(_string_list(options.get("events", ())))
+    if events - _SUPPORTED_EVENTS:
         raise ValueError("Expected PY_START or PY_RETURN events")
 
+    if "PY_START" not in events:
+        return events, ()
+
     arguments = _string_list(options.get("capture_args", ()))
-    if arguments and "PY_START" not in events:
-        raise ValueError("Capturing arguments requires PY_START")
     if "*" in arguments and arguments != ("*",):
         raise ValueError("Use '*' on its own to capture all arguments")
     return events, arguments
@@ -131,6 +132,8 @@ def _target_options(settings: object) -> tuple[frozenset[str], tuple[str, ...]]:
 
 def _parse_targets(reference: str, settings: object) -> list[Target]:
     events, arguments = _target_options(settings)
+    if not events:
+        return []
     capture_all = arguments == ("*",)
     targets: list[Target] = []
     for resolved in _resolve_functions(reference):
@@ -174,6 +177,8 @@ def select_remote_targets(approved: Targets, configured: object) -> dict[int, tu
             raise ValueError(f"dynamic instrumentation target {reference!r} is not locally approved")
         matches = by_reference[reference]
         events, arguments = _target_options(settings)
+        if not events:
+            continue
         if events - matches[0][1].events:
             raise ValueError(f"dynamic instrumentation events for {reference!r} are not locally approved")
         capture_all = arguments == ("*",)

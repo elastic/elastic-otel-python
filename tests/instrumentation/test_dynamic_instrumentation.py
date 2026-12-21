@@ -163,7 +163,12 @@ class TestDynamicInstrumentationSpans(TestCase):
     def test_skips_factory_functions_with_shared_code(self) -> None:
         reference = f"{__name__}:first_handler"
         with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
-            self.instrument({reference: {"capture_args": ["value"]}, f"{__name__}:identity": {}})
+            self.instrument(
+                {
+                    reference: {"events": ["PY_START"], "capture_args": ["value"]},
+                    f"{__name__}:identity": {"events": ["PY_START"]},
+                }
+            )
         self.assertIn(reference, logs.output[0])
         first_handler("one")
         second_handler("private")
@@ -199,6 +204,51 @@ class TestDynamicInstrumentationSpans(TestCase):
             {key: type(value) for key, value in (child.attributes or {}).items()},
             {key: type(value) for key, value in expected.items()},
         )
+
+    def test_missing_and_empty_events_disable_targets(self) -> None:
+        reference = f"{__name__}:identity"
+        with self.assertNoLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING"):
+            self.instrument(
+                {
+                    reference: {"capture_args": ["value"]},
+                    f"{__name__}:Service.echo": {"events": [], "capture_args": ["*"]},
+                }
+            )
+        identity("private")
+        Service().echo("private")
+        self.assertEqual(self.exporter.get_finished_spans(), ())
+
+    def test_remote_missing_and_empty_events_disable_only_that_target(self) -> None:
+        reference = f"{__name__}:identity"
+        other = f"{__name__}:Service.echo"
+        enabled = {"events": ["PY_START"]}
+        self.instrument({reference: enabled, other: enabled})
+        for settings in ({}, {"events": [], "capture_args": ["unknown"]}):
+            with self.subTest(settings=settings):
+                selected = self.instrumentor.update_targets({reference: settings, other: enabled})
+                self.assertEqual(set(selected), {other})
+                identity("private")
+                Service().echo("public")
+                self.instrumentor.update_targets()
+        self.assertEqual([span.name for span in self.exporter.get_finished_spans()], [other, other])
+
+    def test_return_only_ignores_argument_selection(self) -> None:
+        reference = f"{__name__}:identity"
+        self.instrument({reference: {"events": ["PY_RETURN"], "capture_args": ["unknown"]}})
+        identity("local")
+        (span,) = self.exporter.get_finished_spans()
+        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "local"})
+
+        for arguments in (["value"], ["*"], ["unknown"], ["*", "value"]):
+            with self.subTest(arguments=arguments):
+                self.exporter.clear()
+                effective = self.instrumentor.update_targets(
+                    {reference: {"events": ["PY_RETURN"], "capture_args": arguments}}
+                )
+                self.assertEqual(effective, {reference: {"events": ["PY_RETURN"], "capture_args": []}})
+                identity("remote")
+                (span,) = self.exporter.get_finished_spans()
+                self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "remote"})
 
     def test_return_only_and_unsupported_values(self) -> None:
         self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
@@ -256,8 +306,8 @@ class TestDynamicInstrumentationSpans(TestCase):
         span.set_attribute.assert_called_once_with("dynamic_instrumentation.return_value", value)
         span.end.assert_called_once_with()
 
-    def test_instance_method_and_default_events(self) -> None:
-        self.instrument({f"{__name__}:Service.echo": {"capture_args": ["value"]}})
+    def test_instance_method_with_start_only(self) -> None:
+        self.instrument({f"{__name__}:Service.echo": {"events": ["PY_START"], "capture_args": ["value"]}})
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
         self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
@@ -281,10 +331,16 @@ class TestDynamicInstrumentationSpans(TestCase):
         base, left, right = (
             f"{__name__}:{cls}.dispatch" for cls in ("BaseService", "WildcardService", "SiblingService")
         )
-        self.instrument({base: {}, left: {"capture_args": ["value"]}, right: {"events": ["PY_RETURN"]}})
+        self.instrument(
+            {
+                base: {"events": ["PY_START"]},
+                left: {"events": ["PY_START"], "capture_args": ["value"]},
+                right: {"events": ["PY_RETURN"]},
+            }
+        )
         WildcardService().dispatch("left")
         SiblingService().dispatch("right")
-        self.assertEqual(set(self.instrumentor.update_targets({left: {}})), {left})
+        self.assertEqual(set(self.instrumentor.update_targets({left: {"events": ["PY_START"]}})), {left})
         SiblingService().dispatch("private")
         WildcardService().dispatch("narrowed")
         self.assertEqual(set(self.instrumentor.update_targets()), {base, left, right})
@@ -298,7 +354,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_method_pattern_discovers_each_signature(self) -> None:
         reference = f"{__name__}:WildcardService"
-        self.instrument({f"{reference}.foo*": {"capture_args": ["*"]}})
+        self.instrument({f"{reference}.foo*": {"events": ["PY_START"], "capture_args": ["*"]}})
         service = WildcardService()
         self.assertEqual(service.foo(3), 3)
         self.assertEqual(service.foo2(5), 5)
@@ -321,7 +377,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_method_pattern_captures_named_arguments_where_present(self) -> None:
         reference = f"{__name__}:WildcardService"
-        self.instrument({f"{reference}.foo*": {"capture_args": ["count"]}})
+        self.instrument({f"{reference}.foo*": {"events": ["PY_START"], "capture_args": ["count"]}})
         service = WildcardService()
         service.foo(3)
         service.foo2(5)
@@ -333,7 +389,7 @@ class TestDynamicInstrumentationSpans(TestCase):
     def test_method_pattern_without_matches_is_logged(self) -> None:
         reference = f"{__name__}:WildcardService.missing*"
         with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
-            self.instrument({reference: {}})
+            self.instrument({reference: {"events": ["PY_START"]}})
         self.assertIn(reference, logs.output[0])
 
     def test_escaping_exception_ends_span_and_preserves_exception(self) -> None:
@@ -374,7 +430,10 @@ class TestDynamicInstrumentationSpans(TestCase):
                 content_type="application/json",
             )
 
-            send({"dynamic_instrumentation": {reference: {"capture_args": ["secret"]}}}, b"reject")
+            send(
+                {"dynamic_instrumentation": {reference: {"events": ["PY_START"], "capture_args": ["secret"]}}},
+                b"reject",
+            )
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"reject",
                 status=opamp_pb2.RemoteConfigStatuses_FAILED,
@@ -409,17 +468,21 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_remote_update_rejects_unknown_target_without_importing_it(self) -> None:
         reference = f"{__name__}:Service.echo"
-        self.instrument({reference: {"capture_args": ["value"]}})
+        self.instrument({reference: {"events": ["PY_START"], "capture_args": ["value"]}})
         with patch("elasticotel.instrumentation.dynamic_instrumentation._config.import_module") as import_module:
             with self.assertRaisesRegex(ValueError, "not locally approved"):
-                self.instrumentor.update_targets({reference: {}, "remote_only:unapproved": {}})
+                self.instrumentor.update_targets(
+                    {reference: {"events": ["PY_START"]}, "remote_only:unapproved": {"events": ["PY_START"]}}
+                )
             import_module.assert_not_called()
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
         self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
 
     def test_remote_update_rolls_back_monitoring_masks_on_failure(self) -> None:
-        self.instrument({f"{__name__}:Service.echo": {}, f"{__name__}:identity": {}})
+        self.instrument(
+            {f"{__name__}:Service.echo": {"events": ["PY_START"]}, f"{__name__}:identity": {"events": ["PY_START"]}}
+        )
         monitoring = getattr(sys, "monitoring", None)
         set_local_events = monitoring.set_local_events
         calls = 0

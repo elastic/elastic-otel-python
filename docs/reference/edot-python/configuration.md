@@ -578,9 +578,12 @@ Configuring a function also traces calls through its aliases.
 For example, if `orders` defines `process_payment = checkout`, targeting `orders:checkout` produces spans named `orders:checkout` for calls to either name.
 If you configure both names, the SDK uses the first target's span name and capture settings, ignores the duplicate, and logs a warning.
 
-`PY_START` is the default event. It captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
+Omitting `events` or setting `events: []` turns off tracing for that target.
+`PY_START` captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
+By default, the SDK captures no arguments. It ignores `capture_args` unless `events` includes `PY_START`.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
-`PY_RETURN` adds the result as `dynamic_instrumentation.return_value` on the same span.
+`PY_RETURN` adds the result as `dynamic_instrumentation.return_value` when the function returns normally.
+Selecting either event or both creates one span per invocation.
 Choose arguments and return values that are suitable for export.
 
 ## LLM settings
