@@ -75,7 +75,7 @@ DEFAULT_USE_PATH_AS_ENTRY_SPAN_NAME = "false"
 DEFAULT_ENTRY_SPAN_NAME_GROUPS = ""
 
 DEACTIVATE_INSTRUMENTATIONS_CONFIG_KEY = "deactivate_instrumentations"
-DYNAMIC_INSTRUMENTATION_CONFIG_KEY = "dynamic_instrumentation"
+DECLARATIVE_INSTRUMENTATION_CONFIG_KEY = "declarative_instrumentation"
 LOGGING_LEVEL_CONFIG_KEY = "logging_level"
 SAMPLING_RATE_CONFIG_KEY = "sampling_rate"
 USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY = "use_path_as_entry_span_name"
@@ -138,7 +138,7 @@ class Config:
     entry_span_name_groups = ConfigItem(
         default=DEFAULT_ENTRY_SPAN_NAME_GROUPS, from_env_var=ELASTIC_OTEL_ENTRY_SPAN_NAME_GROUPS
     )
-    dynamic_instrumentation: dict[str, dict[str, list[str]]] | None = None
+    declarative_instrumentation: dict[str, dict[str, list[str]]] | None = None
 
     def to_dict(self):
         result: dict[str, object] = {
@@ -148,8 +148,8 @@ class Config:
             USE_PATH_AS_ENTRY_SPAN_NAME_CONFIG_KEY: self.use_path_as_entry_span_name.value,
             ENTRY_SPAN_NAME_GROUPS_CONFIG_KEY: self.entry_span_name_groups.value,
         }
-        if self.dynamic_instrumentation is not None:
-            result[DYNAMIC_INSTRUMENTATION_CONFIG_KEY] = self.dynamic_instrumentation
+        if self.declarative_instrumentation is not None:
+            result[DECLARATIVE_INSTRUMENTATION_CONFIG_KEY] = self.declarative_instrumentation
         return result
 
     def log_env_vars(self):
@@ -353,26 +353,26 @@ def _handle_entry_span_name_groups(remote_config) -> ConfigUpdate:
     return ConfigUpdate()
 
 
-def _handle_dynamic_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
-    from elasticotel.instrumentation.dynamic_instrumentation import (
-        DynamicInstrumentationInstrumentor,
+def _handle_declarative_instrumentation(remote_config: Mapping[str, object]) -> ConfigUpdate:
+    from elasticotel.instrumentation.declarative_instrumentation import (
+        DeclarativeInstrumentationInstrumentor,
         TargetUpdateError,
     )
 
-    has_override = DYNAMIC_INSTRUMENTATION_CONFIG_KEY in remote_config
-    targets = remote_config.get(DYNAMIC_INSTRUMENTATION_CONFIG_KEY)
+    has_override = DECLARATIVE_INSTRUMENTATION_CONFIG_KEY in remote_config
+    targets = remote_config.get(DECLARATIVE_INSTRUMENTATION_CONFIG_KEY)
     if isinstance(targets, str):
         try:
             targets = json.loads(targets)
         except (ValueError, RecursionError):
-            return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: Invalid JSON")
+            return ConfigUpdate(error_message=f"{DECLARATIVE_INSTRUMENTATION_CONFIG_KEY}: Invalid JSON")
     if has_override and targets is None:
-        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: Expected a mapping of targets")
-    effective = DynamicInstrumentationInstrumentor().update_targets(targets)
+        return ConfigUpdate(error_message=f"{DECLARATIVE_INSTRUMENTATION_CONFIG_KEY}: Expected a mapping of targets")
+    effective = DeclarativeInstrumentationInstrumentor().update_targets(targets)
     if isinstance(effective, TargetUpdateError):
-        return ConfigUpdate(error_message=f"{DYNAMIC_INSTRUMENTATION_CONFIG_KEY}: {effective.message}")
+        return ConfigUpdate(error_message=f"{DECLARATIVE_INSTRUMENTATION_CONFIG_KEY}: {effective.message}")
     if config := _get_config():
-        config.dynamic_instrumentation = effective if effective or has_override else None
+        config.declarative_instrumentation = effective if effective or has_override else None
     return ConfigUpdate()
 
 
@@ -424,7 +424,7 @@ class EDOTOpAMPCallbacks(OpAMPCallbacks):
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
 
-                    config_update = _handle_dynamic_instrumentation(remote_config)
+                    config_update = _handle_declarative_instrumentation(remote_config)
                     if config_update.error_message:
                         error_messages.append(config_update.error_message)
         except (OpAMPRemoteConfigParseException, OpAMPRemoteConfigDecodeException) as exc:

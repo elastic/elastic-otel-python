@@ -60,7 +60,7 @@ configurator = "elasticotel.distro:ElasticOpenTelemetryConfigurator"
 distro = "elasticotel.distro:ElasticOpenTelemetryDistro"
 
 [project.entry-points.opentelemetry_instrumentor]
-dynamic_instrumentation = "elasticotel.instrumentation.dynamic_instrumentation:DynamicInstrumentationInstrumentor"
+declarative_instrumentation = "elasticotel.instrumentation.declarative_instrumentation:DeclarativeInstrumentationInstrumentor"
 
 [project.entry-points.opentelemetry_resource_detector]
 process_runtime = "elasticotel.sdk.resources:ProcessRuntimeResourceDetector"

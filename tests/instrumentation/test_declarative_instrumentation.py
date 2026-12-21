@@ -21,7 +21,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from elasticotel.distro.config import Config, EDOTOpAMPCallbacks
-from elasticotel.instrumentation.dynamic_instrumentation import DynamicInstrumentationInstrumentor, TargetUpdateError
+from elasticotel.instrumentation.declarative_instrumentation import (
+    DeclarativeInstrumentationInstrumentor,
+    TargetUpdateError,
+)
 from elasticotel.sdk.sampler import DefaultSampler
 
 
@@ -126,9 +129,9 @@ def make_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     return provider, exporter
 
 
-class TestDynamicInstrumentationInstrumentor(TestCase):
+class TestDeclarativeInstrumentationInstrumentor(TestCase):
     def test_instrumentation_lifecycle(self) -> None:
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         instrumentor.instrument()
         try:
             self.assertTrue(instrumentor.is_instrumented_by_opentelemetry)
@@ -138,10 +141,10 @@ class TestDynamicInstrumentationInstrumentor(TestCase):
 
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
-class TestDynamicInstrumentationSpans(TestCase):
+class TestDeclarativeInstrumentationSpans(TestCase):
     def setUp(self) -> None:
         self.provider, self.exporter = make_provider()
-        self.instrumentor = DynamicInstrumentationInstrumentor()
+        self.instrumentor = DeclarativeInstrumentationInstrumentor()
         self.addCleanup(self.provider.shutdown)
 
     def instrument(self, targets: dict[str, object] | None = None) -> None:
@@ -150,7 +153,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_suppression_skips_span_creation_until_context_exits(self) -> None:
         reference = f"{__name__}:Service.echo"
-        self.instrument({reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        self.instrument({reference: {"events": ["CALL", "RETURN"], "capture_args": ["value"]}})
         service = Service()
         with suppress_instrumentation():
             self.assertEqual(service.echo("private"), "private")
@@ -161,12 +164,15 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(span.name, reference)
         self.assertEqual(
             span.attributes,
-            {"dynamic_instrumentation.argument.value": "public", "dynamic_instrumentation.return_value": "public"},
+            {
+                "declarative_instrumentation.argument.value": "public",
+                "declarative_instrumentation.return_value": "public",
+            },
         )
 
     def test_shared_decorator_only_traces_the_selected_function(self) -> None:
         reference = f"{__name__}:checkout"
-        self.instrument({reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        self.instrument({reference: {"events": ["CALL", "RETURN"], "capture_args": ["value"]}})
         self.assertEqual(login("private"), "private")
         self.assertEqual(checkout("order"), "ORDER")
 
@@ -174,16 +180,19 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(span.name, reference)
         self.assertEqual(
             span.attributes,
-            {"dynamic_instrumentation.argument.value": "order", "dynamic_instrumentation.return_value": "ORDER"},
+            {
+                "declarative_instrumentation.argument.value": "order",
+                "declarative_instrumentation.return_value": "ORDER",
+            },
         )
 
     def test_skips_factory_functions_with_shared_code(self) -> None:
         reference = f"{__name__}:first_handler"
-        with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
+        with self.assertLogs("elasticotel.instrumentation.declarative_instrumentation", "WARNING") as logs:
             self.instrument(
                 {
-                    reference: {"events": ["PY_START"], "capture_args": ["value"]},
-                    f"{__name__}:identity": {"events": ["PY_START"]},
+                    reference: {"events": ["CALL"], "capture_args": ["value"]},
+                    f"{__name__}:identity": {"events": ["CALL"]},
                 }
             )
         self.assertIn(reference, logs.output[0])
@@ -198,7 +207,7 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.instrument(
             {
                 reference: {
-                    "events": ["PY_START", "PY_RETURN"],
+                    "events": ["CALL", "RETURN"],
                     "capture_args": ["value", "factor"],
                 }
             }
@@ -212,9 +221,9 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertIs(child.kind, trace.SpanKind.INTERNAL)
         self.assertEqual(child.parent, parent.get_span_context())
         expected = {
-            "dynamic_instrumentation.argument.value": 4,
-            "dynamic_instrumentation.argument.factor": 2.5,
-            "dynamic_instrumentation.return_value": 10.0,
+            "declarative_instrumentation.argument.value": 4,
+            "declarative_instrumentation.argument.factor": 2.5,
+            "declarative_instrumentation.return_value": 10.0,
         }
         self.assertEqual(child.attributes, expected)
         self.assertEqual(
@@ -224,7 +233,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_missing_and_empty_events_disable_targets(self) -> None:
         reference = f"{__name__}:identity"
-        with self.assertNoLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING"):
+        with self.assertNoLogs("elasticotel.instrumentation.declarative_instrumentation", "WARNING"):
             self.instrument(
                 {
                     reference: {"capture_args": ["value"]},
@@ -238,7 +247,7 @@ class TestDynamicInstrumentationSpans(TestCase):
     def test_remote_missing_and_empty_events_disable_only_that_target(self) -> None:
         reference = f"{__name__}:identity"
         other = f"{__name__}:Service.echo"
-        enabled = {"events": ["PY_START"]}
+        enabled = {"events": ["CALL"]}
         self.instrument({reference: enabled, other: enabled})
         for settings in ({}, {"events": [], "capture_args": ["unknown"]}):
             with self.subTest(settings=settings):
@@ -251,24 +260,24 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_return_only_ignores_argument_selection(self) -> None:
         reference = f"{__name__}:identity"
-        self.instrument({reference: {"events": ["PY_RETURN"], "capture_args": ["unknown"]}})
+        self.instrument({reference: {"events": ["RETURN"], "capture_args": ["unknown"]}})
         identity("local")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "local"})
+        self.assertEqual(span.attributes, {"declarative_instrumentation.return_value": "local"})
 
         for arguments in (["value"], ["*"], ["unknown"], ["*", "value"]):
             with self.subTest(arguments=arguments):
                 self.exporter.clear()
                 effective = self.instrumentor.update_targets(
-                    {reference: {"events": ["PY_RETURN"], "capture_args": arguments}}
+                    {reference: {"events": ["RETURN"], "capture_args": arguments}}
                 )
-                self.assertEqual(effective, {reference: {"events": ["PY_RETURN"], "capture_args": []}})
+                self.assertEqual(effective, {reference: {"events": ["RETURN"], "capture_args": []}})
                 identity("remote")
                 (span,) = self.exporter.get_finished_spans()
-                self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "remote"})
+                self.assertEqual(span.attributes, {"declarative_instrumentation.return_value": "remote"})
 
     def test_return_only_and_unsupported_values(self) -> None:
-        self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
+        self.instrument({f"{__name__}:identity": {"events": ["RETURN"]}})
         value: list[object] = []
         value.append(value)
         self.assertIs(identity(value), value)
@@ -277,10 +286,10 @@ class TestDynamicInstrumentationSpans(TestCase):
         first, second, third = self.exporter.get_finished_spans()
         self.assertEqual(first.attributes, {})
         self.assertEqual(second.attributes, {})
-        self.assertEqual(third.attributes, {"dynamic_instrumentation.return_value": "result"})
+        self.assertEqual(third.attributes, {"declarative_instrumentation.return_value": "result"})
 
     def test_integer_bounds_on_entry_and_return(self) -> None:
-        self.instrument({f"{__name__}:identity": {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        self.instrument({f"{__name__}:identity": {"events": ["CALL", "RETURN"], "capture_args": ["value"]}})
         minimum, maximum = -(1 << 63), (1 << 63) - 1
         for value in (minimum, maximum):
             with self.subTest(value=value):
@@ -289,7 +298,10 @@ class TestDynamicInstrumentationSpans(TestCase):
                 (span,) = self.exporter.get_finished_spans()
                 self.assertEqual(
                     span.attributes,
-                    {"dynamic_instrumentation.argument.value": value, "dynamic_instrumentation.return_value": value},
+                    {
+                        "declarative_instrumentation.argument.value": value,
+                        "declarative_instrumentation.return_value": value,
+                    },
                 )
 
         for invalid in (minimum - 1, maximum + 1, [0, minimum - 1], {"nested": [maximum + 1]}):
@@ -303,7 +315,7 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.instrument(
             {
                 f"{__name__}:identity": {
-                    "events": ["PY_START", "PY_RETURN"],
+                    "events": ["CALL", "RETURN"],
                     "capture_args": ["value"],
                 }
             }
@@ -314,8 +326,8 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(
             span.attributes,
             {
-                "dynamic_instrumentation.argument.value": (1, 2),
-                "dynamic_instrumentation.return_value": (1, 2),
+                "declarative_instrumentation.argument.value": (1, 2),
+                "declarative_instrumentation.return_value": (1, 2),
             },
         )
 
@@ -325,7 +337,7 @@ class TestDynamicInstrumentationSpans(TestCase):
             self.instrument(
                 {
                     reference: {
-                        "events": ["PY_START", "PY_RETURN"],
+                        "events": ["CALL", "RETURN"],
                         "capture_args": ["value"],
                     }
                 }
@@ -337,21 +349,21 @@ class TestDynamicInstrumentationSpans(TestCase):
         tracer.start_span.assert_called_once_with(
             reference,
             kind=trace.SpanKind.INTERNAL,
-            attributes={"dynamic_instrumentation.argument.value": value},
+            attributes={"declarative_instrumentation.argument.value": value},
         )
         span = tracer.start_span.return_value
-        span.set_attribute.assert_called_once_with("dynamic_instrumentation.return_value", value)
+        span.set_attribute.assert_called_once_with("declarative_instrumentation.return_value", value)
         span.end.assert_called_once_with()
 
     def test_instance_method_with_start_only(self) -> None:
-        self.instrument({f"{__name__}:Service.echo": {"events": ["PY_START"], "capture_args": ["value"]}})
+        self.instrument({f"{__name__}:Service.echo": {"events": ["CALL"], "capture_args": ["value"]}})
         self.assertEqual(Service().echo("hello"), "hello")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "hello"})
+        self.assertEqual(span.attributes, {"declarative_instrumentation.argument.value": "hello"})
 
     def test_inherited_pattern_filters_instance_and_class_receivers(self) -> None:
         owner = f"{__name__}:WildcardService"
-        self.instrument({f"{owner}.d*": {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}})
+        self.instrument({f"{owner}.d*": {"events": ["CALL", "RETURN"], "capture_args": ["value"]}})
         for service in (BaseService(), SiblingService(), WildcardService()):
             service.dispatch("item")
             service.describe("item")
@@ -362,7 +374,7 @@ class TestDynamicInstrumentationSpans(TestCase):
             [span.name for span in spans], [f"{owner}.{name}" for name in ("dispatch", "describe", "delegate")]
         )
         for span in spans:
-            self.assertEqual(span.attributes["dynamic_instrumentation.return_value"], "item")
+            self.assertEqual(span.attributes["declarative_instrumentation.return_value"], "item")
 
     def test_shared_method_selects_closest_owner_and_tracks_remote_changes(self) -> None:
         base, left, right = (
@@ -370,14 +382,14 @@ class TestDynamicInstrumentationSpans(TestCase):
         )
         self.instrument(
             {
-                base: {"events": ["PY_START"]},
-                left: {"events": ["PY_START"], "capture_args": ["value"]},
-                right: {"events": ["PY_RETURN"]},
+                base: {"events": ["CALL"]},
+                left: {"events": ["CALL"], "capture_args": ["value"]},
+                right: {"events": ["RETURN"]},
             }
         )
         WildcardService().dispatch("left")
         SiblingService().dispatch("right")
-        self.assertEqual(set(self.instrumentor.update_targets({left: {"events": ["PY_START"]}})), {left})
+        self.assertEqual(set(self.instrumentor.update_targets({left: {"events": ["CALL"]}})), {left})
         SiblingService().dispatch("private")
         WildcardService().dispatch("narrowed")
         self.assertEqual(set(self.instrumentor.update_targets()), {base, left, right})
@@ -385,13 +397,13 @@ class TestDynamicInstrumentationSpans(TestCase):
 
         spans = self.exporter.get_finished_spans()
         self.assertEqual([span.name for span in spans], [left, right, left, base])
-        self.assertEqual(spans[0].attributes, {"dynamic_instrumentation.argument.value": "left"})
-        self.assertEqual(spans[1].attributes, {"dynamic_instrumentation.return_value": "right"})
+        self.assertEqual(spans[0].attributes, {"declarative_instrumentation.argument.value": "left"})
+        self.assertEqual(spans[1].attributes, {"declarative_instrumentation.return_value": "right"})
         self.assertEqual(spans[2].attributes, {})
 
     def test_method_pattern_discovers_each_signature(self) -> None:
         reference = f"{__name__}:WildcardService"
-        self.instrument({f"{reference}.foo*": {"events": ["PY_START"], "capture_args": ["*"]}})
+        self.instrument({f"{reference}.foo*": {"events": ["CALL"], "capture_args": ["*"]}})
         service = WildcardService()
         self.assertEqual(service.foo(3), 3)
         self.assertEqual(service.foo2(5), 5)
@@ -403,34 +415,34 @@ class TestDynamicInstrumentationSpans(TestCase):
             {span.name: span.attributes for span in spans},
             {
                 f"{reference}.foo": {
-                    "dynamic_instrumentation.argument.value": 3,
-                    "dynamic_instrumentation.argument.label": "ready",
+                    "declarative_instrumentation.argument.value": 3,
+                    "declarative_instrumentation.argument.label": "ready",
                 },
-                f"{reference}.foo2": {"dynamic_instrumentation.argument.count": 5},
-                f"{reference}.foo_inherited": {"dynamic_instrumentation.argument.flag": True},
+                f"{reference}.foo2": {"declarative_instrumentation.argument.count": 5},
+                f"{reference}.foo_inherited": {"declarative_instrumentation.argument.flag": True},
             },
         )
         self.assertEqual(len(spans), 3)
 
     def test_method_pattern_captures_named_arguments_where_present(self) -> None:
         reference = f"{__name__}:WildcardService"
-        self.instrument({f"{reference}.foo*": {"events": ["PY_START"], "capture_args": ["count"]}})
+        self.instrument({f"{reference}.foo*": {"events": ["CALL"], "capture_args": ["count"]}})
         service = WildcardService()
         service.foo(3)
         service.foo2(5)
 
         first, second = self.exporter.get_finished_spans()
         self.assertEqual(first.attributes, {})
-        self.assertEqual(second.attributes, {"dynamic_instrumentation.argument.count": 5})
+        self.assertEqual(second.attributes, {"declarative_instrumentation.argument.count": 5})
 
     def test_method_pattern_without_matches_is_logged(self) -> None:
         reference = f"{__name__}:WildcardService.missing*"
-        with self.assertLogs("elasticotel.instrumentation.dynamic_instrumentation", "WARNING") as logs:
-            self.instrument({reference: {"events": ["PY_START"]}})
+        with self.assertLogs("elasticotel.instrumentation.declarative_instrumentation", "WARNING") as logs:
+            self.instrument({reference: {"events": ["CALL"]}})
         self.assertIn(reference, logs.output[0])
 
     def test_escaping_exception_ends_span_and_preserves_exception(self) -> None:
-        self.instrument({f"{__name__}:fail": {"events": ["PY_START", "PY_RETURN"]}})
+        self.instrument({f"{__name__}:fail": {"events": ["CALL", "RETURN"]}})
         error = ValueError("failure")
         with self.assertRaises(ValueError) as caught:
             fail(error)
@@ -441,7 +453,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_opamp_override_reports_effective_config_and_restores_local_targets(self) -> None:
         reference = f"{__name__}:Service.calculate"
-        local = {"events": ["PY_START"], "capture_args": ["factor"]}
+        local = {"events": ["CALL"], "capture_args": ["factor"]}
         self.instrument({reference: local})
         config = Config()
         agent = Mock()
@@ -455,22 +467,22 @@ class TestDynamicInstrumentationSpans(TestCase):
             remote = opamp_pb2.AgentRemoteConfig(config=config_map, config_hash=config_hash)
             callbacks.on_message(agent, client, opamp_pb2.ServerToAgent(remote_config=remote))
 
-        override = {"events": ["PY_RETURN", "PY_START"], "capture_args": ["value"]}
+        override = {"events": ["CALL", "RETURN"], "capture_args": ["value"]}
         effective = {reference: override}
         with patch("elasticotel.distro.config._get_config", return_value=config):
-            send({"dynamic_instrumentation": json.dumps(effective)}, b"replace")
+            send({"declarative_instrumentation": json.dumps(effective)}, b"replace")
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"replace", status=opamp_pb2.RemoteConfigStatuses_APPLIED, error_message=""
             )
             client.update_effective_config.assert_called_with(
-                {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
+                {"elastic": {**config.to_dict(), "declarative_instrumentation": effective}},
                 content_type="application/json",
             )
 
             previous = config.to_dict()
             for invalid in (None, "null", "{", [], {reference: {"events": ["unknown"]}}):
                 with self.subTest(invalid=invalid):
-                    send({"dynamic_instrumentation": invalid}, b"invalid")
+                    send({"declarative_instrumentation": invalid}, b"invalid")
                     self.assertEqual(
                         client.update_remote_config_status.call_args.kwargs["status"],
                         opamp_pb2.RemoteConfigStatuses_FAILED,
@@ -479,7 +491,7 @@ class TestDynamicInstrumentationSpans(TestCase):
             send(
                 {
                     "logging_level": "debug",
-                    "dynamic_instrumentation": {reference: {"events": ["PY_START"], "capture_args": ["missing"]}},
+                    "declarative_instrumentation": {reference: {"events": ["CALL"], "capture_args": ["missing"]}},
                 },
                 b"reject",
             )
@@ -487,44 +499,45 @@ class TestDynamicInstrumentationSpans(TestCase):
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"reject",
                 status=opamp_pb2.RemoteConfigStatuses_FAILED,
-                error_message=f"dynamic_instrumentation: Could not configure dynamic instrumentation target {reference!r}",
+                error_message=f"declarative_instrumentation: Could not configure declarative instrumentation target {reference!r}",
             )
             client.update_effective_config.assert_called_with(
-                {"elastic": {**config.to_dict(), "dynamic_instrumentation": effective}},
+                {"elastic": {**config.to_dict(), "declarative_instrumentation": effective}},
                 content_type="application/json",
             )
             self.assertEqual(Service.calculate(4, secret="hidden"), 10.0)
 
-            send({"logging_level": "invalid", "dynamic_instrumentation": "{"}, b"both-invalid")
+            send({"logging_level": "invalid", "declarative_instrumentation": "{"}, b"both-invalid")
             client.update_remote_config_status.assert_called_with(
                 remote_config_hash=b"both-invalid",
                 status=opamp_pb2.RemoteConfigStatuses_FAILED,
-                error_message="Logging level not handled: invalid\ndynamic_instrumentation: Invalid JSON",
+                error_message="Logging level not handled: invalid\ndeclarative_instrumentation: Invalid JSON",
             )
 
-            send({"dynamic_instrumentation": {}}, b"disable")
-            self.assertEqual(config.to_dict()["dynamic_instrumentation"], {})
+            send({"declarative_instrumentation": {}}, b"disable")
+            self.assertEqual(config.to_dict()["declarative_instrumentation"], {})
             self.assertEqual(Service.calculate(5), 12.5)
 
             send({}, b"restore")
             self.assertEqual(
-                config.to_dict()["dynamic_instrumentation"], {reference: {**local, "events": sorted(local["events"])}}
+                config.to_dict()["declarative_instrumentation"],
+                {reference: {**local, "events": sorted(local["events"])}},
             )
             self.assertEqual(Service.calculate(6), 15.0)
 
         remote_span, restored_span = self.exporter.get_finished_spans()
         self.assertEqual(
             remote_span.attributes,
-            {"dynamic_instrumentation.argument.value": 4, "dynamic_instrumentation.return_value": 10.0},
+            {"declarative_instrumentation.argument.value": 4, "declarative_instrumentation.return_value": 10.0},
         )
-        self.assertEqual(restored_span.attributes, {"dynamic_instrumentation.argument.factor": 2.5})
+        self.assertEqual(restored_span.attributes, {"declarative_instrumentation.argument.factor": 2.5})
 
     def test_remote_activation_before_cli_instrumentation(self) -> None:
         reference = f"{__name__}:WildcardService.foo*"
-        settings = {reference: {"events": ["PY_RETURN"]}}
+        settings = {reference: {"events": ["RETURN"]}}
         remote = opamp_pb2.AgentRemoteConfig(config_hash=b"activate")
         entry = remote.config.config_map["elastic"]
-        entry.body = json.dumps({"dynamic_instrumentation": settings}).encode()
+        entry.body = json.dumps({"declarative_instrumentation": settings}).encode()
         entry.content_type = "application/json"
         client = Mock()
         self.addCleanup(self.instrumentor.uninstrument)
@@ -541,13 +554,13 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(self.instrumentor.update_targets(), {})
         WildcardService().foo(5)
         first, second = self.exporter.get_finished_spans()
-        self.assertEqual(first.attributes, {"dynamic_instrumentation.return_value": 3})
-        self.assertEqual(second.attributes, {"dynamic_instrumentation.return_value": 4})
+        self.assertEqual(first.attributes, {"declarative_instrumentation.return_value": 3})
+        self.assertEqual(second.attributes, {"declarative_instrumentation.return_value": 4})
 
     def test_remote_activation_without_local_targets_retries_after_failure(self) -> None:
         self.instrument()
         reference = f"{__name__}:identity"
-        targets = {reference: {"events": ["PY_START"], "capture_args": ["value"]}}
+        targets = {reference: {"events": ["CALL"], "capture_args": ["value"]}}
         monitoring = getattr(sys, "monitoring", None)
         with patch.object(monitoring, "set_local_events", side_effect=ValueError("test failure")):
             self.assertIsInstance(self.instrumentor.update_targets(targets), TargetUpdateError)
@@ -557,18 +570,18 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(self.instrumentor.update_targets({}), {})
         identity("disabled")
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.argument.value": "enabled"})
+        self.assertEqual(span.attributes, {"declarative_instrumentation.argument.value": "enabled"})
 
     def test_remote_map_replaces_local_targets_and_rejects_partial_updates(self) -> None:
         local = f"{__name__}:Service.echo"
         remote = f"{__name__}:identity"
-        self.instrument({local: {"events": ["PY_START"]}})
-        self.instrumentor.update_targets({remote: {"events": ["PY_RETURN"]}})
+        self.instrument({local: {"events": ["CALL"]}})
+        self.instrumentor.update_targets({remote: {"events": ["RETURN"]}})
         Service().echo("omitted")
         for invalid in ("missing", "first_handler", "WildcardService.missing*"):
             with self.subTest(invalid=invalid):
                 result = self.instrumentor.update_targets(
-                    {local: {"events": ["PY_START"]}, f"{__name__}:{invalid}": {"events": ["PY_START"]}}
+                    {local: {"events": ["CALL"]}, f"{__name__}:{invalid}": {"events": ["CALL"]}}
                 )
                 self.assertIsInstance(result, TargetUpdateError)
         Service().echo("still omitted")
@@ -580,7 +593,7 @@ class TestDynamicInstrumentationSpans(TestCase):
 
     def test_remote_update_rolls_back_monitoring_masks_on_failure(self) -> None:
         self.instrument(
-            {f"{__name__}:Service.echo": {"events": ["PY_START"]}, f"{__name__}:identity": {"events": ["PY_START"]}}
+            {f"{__name__}:Service.echo": {"events": ["CALL"]}, f"{__name__}:identity": {"events": ["CALL"]}}
         )
         monitoring = getattr(sys, "monitoring", None)
         set_local_events = monitoring.set_local_events
@@ -594,7 +607,7 @@ class TestDynamicInstrumentationSpans(TestCase):
             set_local_events(tool_id, code, events)
 
         with patch.object(monitoring, "set_local_events", side_effect=fail_second_mask):
-            result = self.instrumentor.update_targets({f"{__name__}:checkout": {"events": ["PY_START"]}})
+            result = self.instrumentor.update_targets({f"{__name__}:checkout": {"events": ["CALL"]}})
         self.assertIsInstance(result, TargetUpdateError)
         checkout("omitted")
         self.assertEqual(Service().echo("hello"), "hello")
@@ -602,7 +615,7 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(len(self.exporter.get_finished_spans()), 2)
 
     def test_removal_during_span_creation_keeps_return_event(self) -> None:
-        self.instrument({f"{__name__}:identity": {"events": ["PY_RETURN"]}})
+        self.instrument({f"{__name__}:identity": {"events": ["RETURN"]}})
         processor = Mock()
         processor.on_start.side_effect = lambda *_args, **_kwargs: self.instrumentor.update_targets({})
         self.provider.add_span_processor(processor)
@@ -610,37 +623,37 @@ class TestDynamicInstrumentationSpans(TestCase):
         self.assertEqual(identity(3), 3)
         self.assertEqual(identity(4), 4)
         (span,) = self.exporter.get_finished_spans()
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": 3})
+        self.assertEqual(span.attributes, {"declarative_instrumentation.return_value": 3})
 
 
 @skipUnless(hasattr(sys, "monitoring"), "Requires sys.monitoring")
-class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
+class TestDeclarativeInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
     async def test_remote_replacement_preserves_in_flight_capture_settings(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         instrumentor.instrument(tracer_provider=provider)
         self.addCleanup(instrumentor.uninstrument)
         reference = f"{__name__}:wait_for_release"
-        instrumentor.update_targets({reference: {"events": ["PY_RETURN"]}})
+        instrumentor.update_targets({reference: {"events": ["RETURN"]}})
         release = asyncio.Event()
         task = asyncio.create_task(wait_for_release("original", release))
         await asyncio.sleep(0)
-        instrumentor.update_targets({reference: {"events": ["PY_START"], "capture_args": ["value"]}})
+        instrumentor.update_targets({reference: {"events": ["CALL"], "capture_args": ["value"]}})
         release.set()
         await wait_for_release("replacement", release)
         await task
 
         new, old = exporter.get_finished_spans()
-        self.assertEqual(new.attributes, {"dynamic_instrumentation.argument.value": "replacement"})
-        self.assertEqual(old.attributes, {"dynamic_instrumentation.return_value": "original"})
+        self.assertEqual(new.attributes, {"declarative_instrumentation.argument.value": "replacement"})
+        self.assertEqual(old.attributes, {"declarative_instrumentation.return_value": "original"})
 
     async def test_suppression_is_local_to_the_async_task(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         reference = f"{__name__}:wait_for_release"
-        instrumentor.instrument(tracer_provider=provider, targets={reference: {"events": ["PY_RETURN"]}})
+        instrumentor.instrument(tracer_provider=provider, targets={reference: {"events": ["RETURN"]}})
         self.addCleanup(instrumentor.uninstrument)
 
         release = asyncio.Event()
@@ -653,16 +666,16 @@ class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
 
         (span,) = exporter.get_finished_spans()
         self.assertEqual(span.name, reference)
-        self.assertEqual(span.attributes, {"dynamic_instrumentation.return_value": "public"})
+        self.assertEqual(span.attributes, {"declarative_instrumentation.return_value": "public"})
 
     async def test_removed_target_finishes_its_suspended_span(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         reference = f"{__name__}:wait_for_release"
         instrumentor.instrument(
             tracer_provider=provider,
-            targets={reference: {"events": ["PY_START", "PY_RETURN"], "capture_args": ["value"]}},
+            targets={reference: {"events": ["CALL", "RETURN"], "capture_args": ["value"]}},
         )
         self.addCleanup(instrumentor.uninstrument)
         release = asyncio.Event()
@@ -686,8 +699,8 @@ class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
         self.assertEqual(
             span.attributes,
             {
-                "dynamic_instrumentation.argument.value": "in flight",
-                "dynamic_instrumentation.return_value": "in flight",
+                "declarative_instrumentation.argument.value": "in flight",
+                "declarative_instrumentation.return_value": "in flight",
             },
         )
         self.assertIn(reference, instrumentor.update_targets())
@@ -697,12 +710,12 @@ class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
     async def test_concurrent_calls_keep_their_own_parent_and_return(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         instrumentor.instrument(
             tracer_provider=provider,
             targets={
                 f"{__name__}:wait_for_release": {
-                    "events": ["PY_START", "PY_RETURN"],
+                    "events": ["CALL", "RETURN"],
                     "capture_args": ["value"],
                 }
             },
@@ -727,18 +740,18 @@ class TestDynamicInstrumentationAsyncSpans(IsolatedAsyncioTestCase):
         self.assertEqual(len(children), 2)
         for span in children:
             attributes = span.attributes or {}
-            value = attributes["dynamic_instrumentation.argument.value"]
+            value = attributes["declarative_instrumentation.argument.value"]
             self.assertIsInstance(value, str)
-            self.assertEqual(attributes["dynamic_instrumentation.return_value"], value)
+            self.assertEqual(attributes["declarative_instrumentation.return_value"], value)
             self.assertEqual(span.parent, parents[str(value)])
 
     async def test_cancellation_ends_span(self) -> None:
         provider, exporter = make_provider()
         self.addCleanup(provider.shutdown)
-        instrumentor = DynamicInstrumentationInstrumentor()
+        instrumentor = DeclarativeInstrumentationInstrumentor()
         instrumentor.instrument(
             tracer_provider=provider,
-            targets={f"{__name__}:wait_for_release": {"events": ["PY_RETURN"]}},
+            targets={f"{__name__}:wait_for_release": {"events": ["RETURN"]}},
         )
         self.addCleanup(instrumentor.uninstrument)
 

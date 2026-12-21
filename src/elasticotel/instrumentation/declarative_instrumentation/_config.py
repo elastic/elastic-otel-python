@@ -13,7 +13,7 @@ from types import CodeType, FunctionType
 from typing import cast
 
 _LOGGER = getLogger(__name__)
-_SUPPORTED_EVENTS = {"PY_START", "PY_RETURN"}
+_SUPPORTED_EVENTS = {"CALL", "RETURN"}
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class Target:
 
     @property
     def capture_return(self) -> bool:
-        return "PY_RETURN" in self.events
+        return "RETURN" in self.events
 
 
 Targets = Mapping[int, tuple[Target, ...]]
@@ -118,9 +118,9 @@ def _target_options(settings: object) -> tuple[frozenset[str], tuple[str, ...]]:
 
     events = frozenset(_string_list(options.get("events", ())))
     if events - _SUPPORTED_EVENTS:
-        raise ValueError("Expected PY_START or PY_RETURN events")
+        raise ValueError("Expected CALL or RETURN events")
 
-    if "PY_START" not in events:
+    if "CALL" not in events:
         return events, ()
 
     arguments = _string_list(options.get("capture_args", ()))
@@ -153,7 +153,7 @@ def _parse_targets(reference: str, settings: object, errors: list[str]) -> list[
         try:
             code = _target_code(resolved.function)
         except (TypeError, ValueError) as exc:
-            errors.append(f"Skipping dynamic instrumentation target {name}: {exc}")
+            errors.append(f"Skipping declarative instrumentation target {name}: {exc}")
             continue
         parameters = _parameter_names(code)
         selected = parameters if capture_all else tuple(arg for arg in arguments if arg in parameters)
@@ -168,7 +168,7 @@ def load_targets(configured: object) -> tuple[Targets, list[str]]:
     if configured is None:
         return {}, []
     if not isinstance(configured, Mapping):
-        return {}, ["Expected a mapping of dynamic instrumentation targets"]
+        return {}, ["Expected a mapping of declarative instrumentation targets"]
 
     errors: list[str] = []
     targets: dict[int, tuple[Target, ...]] = {}
@@ -179,13 +179,13 @@ def load_targets(configured: object) -> tuple[Targets, list[str]]:
         try:
             matches = _parse_targets(reference, settings, errors)
         except (Exception, SystemExit):  # noqa: BLE001 - target imports run application code
-            errors.append(f"Could not configure dynamic instrumentation target {reference!r}")
+            errors.append(f"Could not configure declarative instrumentation target {reference!r}")
             continue
         for target in matches:
             code_id = id(target.code)
             group = targets.get(code_id, ())
             if any(other.owner is target.owner for other in group):
-                _LOGGER.warning("Ignoring duplicate dynamic instrumentation target %s", target.name)
+                _LOGGER.warning("Ignoring duplicate declarative instrumentation target %s", target.name)
                 continue
             targets[code_id] = (*group, target)
     return targets, errors

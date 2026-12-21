@@ -470,7 +470,7 @@ class SpanNameIntegrationTestCase(ElasticIntegrationGRPCTestCase):
 
 @pytest.mark.integration
 @pytest.mark.skipif(not hasattr(sys, "monitoring"), reason="Requires sys.monitoring")
-class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
+class DeclarativeInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
     @classmethod
     def requirements(cls):
         return [f"{ROOT_DIR}[config]"]
@@ -481,8 +481,8 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
             script,
             environment_variables={
                 "PYTHONPATH": str(fixtures),
-                "OTEL_CONFIG_FILE": str(fixtures / "dynamic_instrumentation.yaml"),
-                "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "dynamic_instrumentation",
+                "OTEL_CONFIG_FILE": str(fixtures / "declarative_instrumentation.yaml"),
+                "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "declarative_instrumentation",
             },
             wrapper_script="opentelemetry-instrument",
         )
@@ -515,11 +515,11 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
 
         self.assertEqual(
             by_name[total]["attributes"],
-            {"dynamic_instrumentation.argument.item_count": 3, "dynamic_instrumentation.return_value": 5997},
+            {"declarative_instrumentation.argument.item_count": 3, "declarative_instrumentation.return_value": 5997},
         )
         self.assertEqual(
             by_name[status]["attributes"],
-            {"dynamic_instrumentation.return_value": "ready"},
+            {"declarative_instrumentation.return_value": "ready"},
         )
 
     def test_return_only_function_exports_one_root_without_arguments(self):
@@ -535,5 +535,5 @@ class DynamicInstrumentationIntegrationTestCase(ElasticIntegrationGRPCTestCase):
         self.assertNotIn("parentSpanId", span)
         self.assertEqual(
             span["attributes"],
-            {"dynamic_instrumentation.return_value": "receipt-42"},
+            {"declarative_instrumentation.return_value": "receipt-42"},
         )

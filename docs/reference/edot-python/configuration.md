@@ -542,33 +542,33 @@ You can change both options at runtime through [central configuration](#central-
 
 Neither option is available with [declarative configuration](#declarative-configuration).
 
-## Dynamic instrumentation
+## Declarative instrumentation
 
 ```{applies_to}
 product:
   edot_python: preview 1.21.0
 ```
 
-Use dynamic instrumentation with CPython 3.12 or later to create internal spans for selected functions or methods.
+Use declarative instrumentation with CPython 3.12 or later to create internal spans for selected functions or methods.
 Install the `config` extra and add the following block to your [declarative configuration file](#declarative-configuration).
 
 ```yaml
 instrumentation/development:
   python:
-    dynamic_instrumentation:
+    declarative_instrumentation:
       targets:
         "orders.checkout:OrderService.checkout*":
-          events: [PY_START, PY_RETURN]
+          events: [CALL, RETURN]
           capture_args: [item_count]
 ```
 
 Set `OTEL_CONFIG_FILE` to the configuration file path and start the application with `opentelemetry-instrument`.
-Add `dynamic_instrumentation` to the comma-separated `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS` list to skip the duplicate activation by the CLI.
-The YAML loader activates dynamic instrumentation using the targets above.
+Add `declarative_instrumentation` to the comma-separated `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS` list to skip the duplicate activation by the CLI.
+The YAML loader activates declarative instrumentation using the targets above.
 
 Use `module:function` for a function or `module:Class.method` for a method.
 A `*` in the method name matches multiple methods, including inherited methods.
-Dynamic instrumentation imports the configured modules at startup, so use trusted configuration.
+Declarative instrumentation imports the configured modules at startup, so use trusted configuration.
 
 For decorators that expose `__wrapped__`, instrumentation traces the original Python function.
 Argument names, return values, and span duration refer to that function.
@@ -584,33 +584,33 @@ For example, if `orders` defines `process_payment = checkout`, targeting `orders
 If you configure both names, the SDK uses the first target's span name and capture settings, ignores the duplicate, and logs a warning.
 
 Omitting `events` or setting `events: []` turns off tracing for that target.
-`PY_START` captures the selected parameters as `dynamic_instrumentation.argument.<name>` attributes.
-By default, the SDK captures no arguments. It ignores `capture_args` unless `events` includes `PY_START`.
+`CALL` captures the selected parameters as `declarative_instrumentation.argument.<name>` attributes.
+By default, the SDK captures no arguments. It ignores `capture_args` unless `events` includes `CALL`.
 Use `"capture_args": ["*"]` to capture all parameters with supported OpenTelemetry attribute values.
-`PY_RETURN` adds the result as `dynamic_instrumentation.return_value` when the function returns normally.
+`RETURN` adds the result as `declarative_instrumentation.return_value` when the function returns normally.
 Selecting either event or both creates one span per invocation.
 If an exception escapes the function, the SDK ends the span without a return value attribute.
 
 ### Supported argument and return values
 
-Dynamic instrumentation can capture `None`, strings, bytes, booleans, floating-point numbers, and integers in the signed 64-bit range (`-2**63` through `2**63 - 1`, inclusive).
+Declarative instrumentation can capture `None`, strings, bytes, booleans, floating-point numbers, and integers in the signed 64-bit range (`-2**63` through `2**63 - 1`, inclusive).
 It also supports nested sequences, such as lists and tuples, and mappings with string keys, such as dictionaries.
 
 If a value contains an unsupported object, an out-of-range integer, a mapping with a non-string key, or a circular reference, the SDK omits the entire attribute.
-For example, if `items` contains a list of custom `Order` objects, the SDK skips `dynamic_instrumentation.argument.items` and still captures other selected arguments with supported values.
+For example, if `items` contains a list of custom `Order` objects, the SDK skips `declarative_instrumentation.argument.items` and still captures other selected arguments with supported values.
 
 Choose arguments and return values carefully. Nested values can contain sensitive data, such as credentials or personal information.
 
-### Change dynamic instrumentation at runtime
+### Change declarative instrumentation at runtime
 
-[Central configuration](#central-configuration-settings) can turn on dynamic instrumentation without local targets.
-Set `dynamic_instrumentation` to a target map or a JSON string containing that map.
+[Central configuration](#central-configuration-settings) can turn on declarative instrumentation without local targets.
+Set `declarative_instrumentation` to a target map or a JSON string containing that map.
 For example, the following central configuration captures only the return value of `checkout`.
 
 ```json
 {
-  "dynamic_instrumentation": {
-    "orders.checkout:OrderService.checkout": {"events": ["PY_RETURN"]}
+  "declarative_instrumentation": {
+    "orders.checkout:OrderService.checkout": {"events": ["RETURN"]}
   }
 }
 ```
@@ -619,7 +619,7 @@ The central map replaces all local targets and can select new functions, events,
 Applying an update can import application modules and export sensitive data.
 Restrict access to central configuration to trusted administrators.
 
-Set `dynamic_instrumentation` to `{}` to turn off all targets.
+Set `declarative_instrumentation` to `{}` to turn off all targets.
 Remove the option to restore the local targets or turn off tracing if there are no local targets.
 Changes apply to subsequent calls. Calls already in progress finish with their original settings.
 If the SDK can't validate or apply the map, it reports the failure and keeps the previous settings.

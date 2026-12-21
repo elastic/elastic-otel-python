@@ -7,15 +7,15 @@ tracer_provider:
             endpoint: http://localhost:4317
 instrumentation/development:
   python:
-    dynamic_instrumentation:
+    declarative_instrumentation:
       targets:
         "orders:missing":
-          events: [PY_START]
+          events: [CALL]
         "orders:OrderService.checkout_*":
-          events: [PY_START, PY_RETURN]
+          events: [CALL, RETURN]
           capture_args: [item_count]
         "orders:OrderService.cancel":
           events: []
         "orders:receipt":
-          events: [PY_RETURN]
+          events: [RETURN]
           capture_args: [order_id]

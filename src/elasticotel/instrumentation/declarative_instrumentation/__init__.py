@@ -20,7 +20,7 @@ from opentelemetry.instrumentation.utils import is_instrumentation_enabled
 from opentelemetry.util.types import AnyValue, Attributes
 
 from elasticotel.distro.version import __version__
-from elasticotel.instrumentation.dynamic_instrumentation._config import (
+from elasticotel.instrumentation.declarative_instrumentation._config import (
     Target,
     Targets,
     load_targets,
@@ -28,8 +28,8 @@ from elasticotel.instrumentation.dynamic_instrumentation._config import (
 
 _LOGGER = getLogger(__name__)
 _TOOL_IDS = (3, 4)
-_ARGUMENT_PREFIX = "dynamic_instrumentation.argument."
-_RETURN_VALUE = "dynamic_instrumentation.return_value"
+_ARGUMENT_PREFIX = "declarative_instrumentation.argument."
+_RETURN_VALUE = "declarative_instrumentation.return_value"
 _MISSING = object()
 
 if sys.version_info >= (3, 12):
@@ -107,7 +107,7 @@ def _match_target(group: tuple[Target, ...], frame: FrameType) -> Target | None:
     return best or next((target for target in group if target.owner is None), None)
 
 
-class DynamicInstrumentationInstrumentor(BaseInstrumentor):
+class DeclarativeInstrumentationInstrumentor(BaseInstrumentor):
     """Instrumentor for configuration-driven function wrapping."""
 
     _lock: Lock = Lock()
@@ -129,7 +129,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
         **kwargs: Any,
     ) -> None:
         if monitoring is None:
-            _LOGGER.debug("Dynamic instrumentation requires Python 3.12 or newer")
+            _LOGGER.debug("Declarative instrumentation requires Python 3.12 or newer")
             return
 
         try:
@@ -141,7 +141,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 self._local_targets = configured
                 self._apply_targets(configured)
         except Exception:
-            _LOGGER.warning("Could not enable dynamic instrumentation", exc_info=True)
+            _LOGGER.warning("Could not enable declarative instrumentation", exc_info=True)
 
     def update_targets(self, configured: object = None) -> dict[str, dict[str, list[str]]] | TargetUpdateError:
         """Return the effective map on success, or a rejection without changing the active targets."""
@@ -163,8 +163,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                     for target in group
                 }
         except Exception:
-            _LOGGER.warning("Could not apply dynamic instrumentation update", exc_info=True)
-            return TargetUpdateError("Could not apply dynamic instrumentation update")
+            _LOGGER.warning("Could not apply declarative instrumentation update", exc_info=True)
+            return TargetUpdateError("Could not apply declarative instrumentation update")
 
     def _apply_targets(self, selected: Targets) -> None:
         # Called under the lock. Publish only after every monitoring mask succeeds.
@@ -183,16 +183,16 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
 
     def _start_monitoring(self) -> None:
         if monitoring is None:
-            raise RuntimeError("Dynamic instrumentation requires Python 3.12 or newer")
+            raise RuntimeError("Declarative instrumentation requires Python 3.12 or newer")
         self._tracer = trace.get_tracer(__name__, __version__, self._tracer_provider)
         for tool_id in _TOOL_IDS:
             try:
-                monitoring.use_tool_id(tool_id, "opentelemetry-dynamic-instrumentation")
+                monitoring.use_tool_id(tool_id, "opentelemetry-declarative-instrumentation")
             except ValueError:
                 continue
             break
         else:
-            raise RuntimeError("No sys.monitoring tool ID available for dynamic instrumentation")
+            raise RuntimeError("No sys.monitoring tool ID available for declarative instrumentation")
 
         self._tool_id = tool_id
         self._spans = {}
@@ -206,7 +206,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
     def _update_monitoring_masks(self, selected: Targets, changed: set[int]) -> None:
         tool_id = self._tool_id
         if tool_id is None or monitoring is None:
-            raise RuntimeError("Dynamic instrumentation monitoring is unavailable")
+            raise RuntimeError("Declarative instrumentation monitoring is unavailable")
 
         events = monitoring.events
         both = events.PY_START | events.PY_RETURN
@@ -225,8 +225,8 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 try:
                     monitoring.set_local_events(tool_id, code, mask)
                 except Exception:  # noqa: BLE001
-                    _LOGGER.warning("Could not restore a dynamic instrumentation monitoring mask")
-            raise RuntimeError("Could not update dynamic instrumentation monitoring") from exc
+                    _LOGGER.warning("Could not restore a declarative instrumentation monitoring mask")
+            raise RuntimeError("Could not update declarative instrumentation monitoring") from exc
 
     def _stop_monitoring(self) -> None:
         tool_id = self._tool_id
@@ -260,7 +260,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 try:
                     invocation.span.end()
                 except Exception:  # noqa: BLE001
-                    _LOGGER.debug("Dynamic instrumentation failed to end a span")
+                    _LOGGER.debug("Declarative instrumentation failed to end a span")
 
     # Monitoring callbacks run in application frames and must contain SDK failures.
     def _on_start(self, code: CodeType, _offset: int) -> None:
@@ -295,7 +295,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                 # EDOT's default sampler omits the input attributes from its sampling result.
                 span.set_attributes(attributes)
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("Dynamic instrumentation failed to start a span")
+            _LOGGER.debug("Declarative instrumentation failed to start a span")
 
     def _track_invocation(
         self,
@@ -325,7 +325,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
         try:
             self._finish(sys._getframe(1), code, value)
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("Dynamic instrumentation failed to finish a span")
+            _LOGGER.debug("Declarative instrumentation failed to finish a span")
 
     def _on_unwind(self, code: CodeType, _offset: int, _error: BaseException) -> None:
         # PY_UNWIND fires only when an exception escapes this frame.
@@ -333,7 +333,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
             try:
                 self._finish(sys._getframe(1), code)
             except Exception:  # noqa: BLE001
-                _LOGGER.debug("Dynamic instrumentation failed to finish a span")
+                _LOGGER.debug("Declarative instrumentation failed to finish a span")
 
     def _finish(self, frame: FrameType, code: CodeType, value: object = _MISSING) -> None:
         if monitoring is None:
@@ -352,7 +352,7 @@ class DynamicInstrumentationInstrumentor(BaseInstrumentor):
                     try:
                         monitoring.set_local_events(self._tool_id, code, monitoring.events.NO_EVENTS)
                     except Exception:  # noqa: BLE001
-                        _LOGGER.debug("Could not clear the dynamic instrumentation return event")
+                        _LOGGER.debug("Could not clear the declarative instrumentation return event")
         try:
             if invocation.target.capture_return and _is_attribute_value(value):
                 invocation.span.set_attribute(_RETURN_VALUE, value)
