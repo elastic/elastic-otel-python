@@ -159,7 +159,7 @@ typing-extensions==4.16.0
     #   pip-tools
 urllib3==2.8.1
     # via requests
-vcrpy==8.5.0
+vcrpy==9.4.2
     # via pytest-vcr
 wheel==0.48.0
     # via pip-tools
