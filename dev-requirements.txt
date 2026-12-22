@@ -114,7 +114,7 @@ pip-tools==7.7.0
     # via elastic-opentelemetry (pyproject.toml)
 pluggy==1.7.0
     # via pytest
-protobuf==7.37.0
+protobuf==7.37.1
     # via
     #   googleapis-common-protos
     #   opentelemetry-opamp-client
