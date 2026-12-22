@@ -11,6 +11,8 @@ updates:
   # Enable version updates for python
   - package-ecosystem: "pip"
     directory: "/"
+    exclude-paths:
+      - "operator/requirements.txt"
     # Check for updates once a week
     schedule:
       interval: "weekly"
