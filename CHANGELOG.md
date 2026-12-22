@@ -1,5 +1,20 @@
 # Elastic Distribution of OpenTelemetry Python Changelog
 
+## v1.20.0
+
+- Bump OpenTelemetry to 1.46.2/0.67b2 (#721)
+
+  Upstream changes:
+  * 1.46.0 core changes: https://github.com/open-telemetry/opentelemetry-python/discussions/6014
+  * 1.46.1 core changes: https://github.com/open-telemetry/opentelemetry-python/discussions/6023
+  * 1.46.2 core changes: https://github.com/open-telemetry/opentelemetry-python/discussions/6095
+  * 1.46.0 -contrib changes: https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5435
+  * 1.46.1 -contrib changes: https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5438
+  * 1.46.2 -contrib changes: https://github.com/open-telemetry/opentelemetry-python-contrib/discussions/5500
+- Bump `opentelemetry-resource-detector-azure` to 0.4.0 (#716)
+- Add options to name HTTP server entry spans by URL path when no route is available and to group entry span names using wildcard patterns (#704)
+- Bump `opentelemetry-opamp-client` to 0.6b0 (#713)
+
 ## v1.19.2
 
 - Bump OpenTelemetry to 1.45.3/0.66b3 (#710)
