@@ -139,7 +139,7 @@ protobuf==7.37.1
     #   oteltest
 psutil==7.2.2
     # via opentelemetry-instrumentation-system-metrics
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pyproject-hooks==1.3.3
     # via
